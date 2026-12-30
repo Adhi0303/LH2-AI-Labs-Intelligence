@@ -46,10 +46,10 @@ The LLM rates four dimensions from 0 to 3, for a total out of 12.
 
 The LLM proposes ratings and quotes. Code makes the decision ([`app/judge.py`](app/judge.py)):
 
-- Every quote must appear word for word in the stored source, or the claim is dropped.
+- Every quote must appear word for word in the stored source. If one does not, the LLM gets one chance to copy it correctly, without changing any rating. If it is still wrong, the claim is dropped.
 - A dimension with no verified quote cannot score above 1.
 - An ownership quote must actually be about ownership. "Hospitals use our product" proves nothing.
-- A right to use data to improve the company's own service does **not** count as a right to license it.
+- A right to use data to improve the company's own service does **not** count as a right to license it, and neither does a refusal such as "we do not sell your data".
 - Each claim is labelled FACT or INFERENCE, and missing facts are listed as unknowns.
 
 ## Architecture
@@ -154,7 +154,7 @@ Tests use a real PostgreSQL database with a fake Sheet, web and LLM, so they nee
 ## Known limitations
 
 - Terms pages show what a company says it may do. They are not legal clearance, and patient consent or privacy law can still prevent licensing.
-- LLM ratings can vary by a point or two between runs. The ownership and evidence rules do not vary.
+- Results can differ between runs. The rules do not vary, but the LLM may rate differently or miss a key clause. In repeated tests, clear cases kept the same verdict, while two borderline companies (Postman and SpotDraft) moved between POTENTIAL and STRONG. Read the quoted clause before acting on a borderline verdict.
 - News evidence is headlines only, and a common company name can still bring in unrelated stories.
 - Some sites block cloud servers, which lowers confidence.
 - The free web app sleeps when idle and takes about a minute to wake.

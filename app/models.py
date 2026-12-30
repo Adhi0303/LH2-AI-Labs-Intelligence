@@ -26,6 +26,18 @@ class Claim(BaseModel):
     type: Literal["FACT", "INFERENCE"]
 
 
+class QuoteFix(BaseModel):
+    index: int
+    signal_id: str = ""
+    quote: str | None = None
+
+
+class QuoteFixes(BaseModel):
+    """The answer when the LLM is asked to copy inexact quotes again."""
+
+    fixes: list[QuoteFix]
+
+
 class Dimension(BaseModel):
     rating: int = Field(ge=0, le=3)
     reason: str

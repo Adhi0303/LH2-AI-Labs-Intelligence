@@ -29,6 +29,18 @@ LICENSING_TERMS = re.compile(
     r"\b(company|we)\b.{0,40}\bowns?\b|\bowned by\b|(sole|exclusive) (\w+ ){0,2}property))",
     re.I | re.S,
 )
+# Owning software or trademarks is not owning data.
+DATA_ASSET = re.compile(
+    r"\b(data(sets?|bases?)?|information|content|record(s|ings?)|outputs?|images?|scans?)\b", re.I
+)
+# "We do not sell your data" contains the right words but says the opposite.
+REFUSAL = re.compile(
+    r"(\b(not|never|nor|cannot|without)\b|n[’']t\b).{0,80}"
+    r"\b(sell|sold|rent|use[ds]?|(sub-?)?licen[sc]\w*|disclos\w*|shar(e|ed|ing)|transfer\w*|modify)\b|"
+    r"non-?sub-?licen|purposes? (other than|that (infring|violat))|unauthori[sz]ed purpose|\bopt.?out\b|"
+    r"\bno sale\b",
+    re.I | re.S,
+)
 PARTNERSHIP_NEWS = re.compile(
     r"\bdata(sets?)?\b|partner|collaborat|licen[sc]|alliance|letter of intent|\bloi\b|teams up|joins hands",
     re.I,
@@ -142,10 +154,11 @@ def evaluate(
 
     proposed_ownership = ownership = judgment.ownership.classification
     ownership_claim = verify(judgment.ownership.claim) if ownership != "UNKNOWN" else None
-    if ownership != "UNKNOWN" and not proves(ownership_claim, OWNERSHIP_TERMS):
+    names_data = ownership != "COMPANY_OWNED" or proves(ownership_claim, DATA_ASSET)
+    if ownership != "UNKNOWN" and not (proves(ownership_claim, OWNERSHIP_TERMS) and names_data):
         ownership, ownership_claim = "UNKNOWN", None
     rights = verify(judgment.ownership.licensing_rights_claim)
-    if not proves(rights, LICENSING_TERMS):
+    if not proves(rights, LICENSING_TERMS) or REFUSAL.search(rights["quote"]):
         rights = None
     if rights and ownership != "COMPANY_OWNED":
         ownership = "MIXED"  # others may own the raw data, but the company holds quoted rights over it

@@ -10,7 +10,8 @@ import requests
 from pydantic import ValidationError
 
 from app import config
-from app.models import Judgment, Signal
+from app.judge import DIMENSIONS, quote_exists
+from app.models import Claim, Judgment, QuoteFixes, Signal
 
 log = logging.getLogger(__name__)
 
@@ -184,9 +185,12 @@ PROVIDERS = [
 ]
 
 
+def _unfence(raw: str) -> str:
+    return re.sub(r"^\s*```(?:json)?|```\s*$", "", raw.strip())
+
+
 def parse(raw: str) -> Judgment:
-    raw = re.sub(r"^\s*```(?:json)?|```\s*$", "", raw.strip())
-    return Judgment.model_validate_json(raw)
+    return Judgment.model_validate_json(_unfence(raw))
 
 
 def _call(provider, model: str, system: str, messages: list[str]) -> str:
@@ -199,6 +203,47 @@ def _call(provider, model: str, system: str, messages: list[str]) -> str:
         raise
 
 
+def _misquoted(judgment: Judgment, signals: list[Signal]) -> list[Claim]:
+    texts = {s.ref: s.text for s in signals if s.status == "ok"}
+    claims = [c for name in DIMENSIONS for c in getattr(judgment, name).claims]
+    claims += filter(None, (judgment.ownership.claim, judgment.ownership.licensing_rights_claim))
+    return [c for c in claims if not quote_exists(c.quote, texts.get(c.signal_id, ""))]
+
+
+def _fix_quotes(judgment: Judgment, signals: list[Signal], ask) -> None:
+    """One chance to copy inexact quotes correctly. Only quotes can change, never ratings, and a
+    correction is used only if it really is in the source. Any failure keeps the original answer."""
+    wrong = _misquoted(judgment, signals)
+    if not wrong:
+        return
+    listed = [
+        {"index": i, "signal_id": c.signal_id, "quote": c.quote, "statement": c.statement}
+        for i, c in enumerate(wrong)
+    ]
+    request = (
+        "These quotes do not appear word for word in the evidence: " + json.dumps(listed) + "\n"
+        "For each, copy one exact, continuous passage (10 to 200 characters) from the evidence that supports "
+        "the same statement. Use null if there is none. Return only JSON in this form: "
+        '{"fixes": [{"index": 0, "signal_id": "S1", "quote": "exact text or null"}]}'
+    )
+    try:
+        fixes = QuoteFixes.model_validate_json(_unfence(ask(request))).fixes
+    except (_Busy, ValidationError) as exc:
+        log.warning("quotes could not be corrected: %s", type(exc).__name__)
+        return
+    texts = {s.ref: s.text for s in signals if s.status == "ok"}
+    fixed = 0
+    for fix in fixes:
+        if (
+            fix.quote
+            and 0 <= fix.index < len(wrong)
+            and quote_exists(fix.quote, texts.get(fix.signal_id, ""))
+        ):
+            wrong[fix.index].signal_id, wrong[fix.index].quote = fix.signal_id, fix.quote
+            fixed += 1
+    log.info("corrected %d of %d inexact quotes", fixed, len(wrong))
+
+
 def assess(name: str, website: str, signals: list[Signal]) -> tuple[Judgment, str]:
     """Returns the judgment and the model that produced it."""
     system = RUBRIC + json.dumps(Judgment.model_json_schema(), separators=(",", ":"))
@@ -208,14 +253,22 @@ def assess(name: str, website: str, signals: list[Signal]) -> tuple[Judgment, st
         try:
             raw = _call(provider, model, system, messages)
             try:
-                return parse(raw), model
+                judgment = parse(raw)
             except ValidationError as exc:
                 problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5])
                 messages += [
                     raw[:6000] or "(empty)",
                     f"That was not valid ({problems}). Return corrected JSON only.",
                 ]
-                return parse(_call(provider, model, system, messages)), model
+                raw = _call(provider, model, system, messages)
+                judgment = parse(raw)
+            history = [*messages, raw]
+            _fix_quotes(
+                judgment,
+                signals,
+                lambda request, p=provider, m=model, h=history: _call(p, m, system, [*h, request]),
+            )
+            return judgment, model
         except _Busy as exc:
             log.warning("%s unavailable: %s", model, exc)
             busy.append(f"{model} {exc}")

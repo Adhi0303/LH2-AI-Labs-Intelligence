@@ -169,6 +169,13 @@ def test_top_scale_rating_needs_a_number():
         ("aggregated data shall be the sole intellectual property of the Company", True),
         ("may utilize Customer Data in a strictly aggregated and irreversibly anonymized form for:", False),
         ("we may use de-identified data to train, test and improve our Services", False),
+        ("We may use such de-identified information for any purposes and disclose it to third parties", True),
+        ("Usage Data that is non-personally identifiable, which we may use for any business purpose", True),
+        ("BrowserStack does not sell personal information in its possession", False),
+        ("We don’t sell the information collected by cookies", False),
+        ("not use Confidential Information for any purpose other than fulfilling its obligations", False),
+        ("a non-sublicensable right and license to use the Software and Services to process Data", False),
+        ("Right to Opt-Out of Sale or Sharing of Personal Information", False),
     ],
 )
 def test_improving_your_own_product_is_not_a_right_to_license(clause, allowed):
@@ -232,3 +239,15 @@ def test_confidence_is_never_total():
                           datetime.now(UTC), "other.example", ref="S5"))  # fmt: skip
     timing = [claim("S3", "Acme raises $20 million"), claim("S5", "Acme signs data partnership")]
     assert evaluate(signals, timing={"rating": 3, "reason": "r", "claims": timing}).confidence == 95
+
+
+def test_owning_the_product_is_not_owning_the_data():
+    signals = make_signals()
+    signals[1].text = "Acme retains title and ownership of the Acme Product."
+    ownership = {
+        "classification": "COMPANY_OWNED",
+        "reason": "r",
+        "claim": claim("S2", "Acme retains title and ownership of the Acme Product"),
+    }
+    result = evaluate(signals, ownership=ownership)
+    assert (result.ownership, result.verdict) == ("UNKNOWN", judge.POTENTIAL)
