@@ -226,8 +226,8 @@ def list_companies(conn, verdict: str | None = None, domain: str | None = None) 
     return conn.execute(
         _COMPANIES
         + """WHERE (%(v)s::text IS NULL OR a.verdict = %(v)s) AND (%(d)s::text IS NULL OR a.domain = %(d)s)
-             ORDER BY (a.verdict = 'INSUFFICIENT EVIDENCE'), a.score DESC NULLS LAST,
-                      a.confidence DESC NULLS LAST, c.name""",
+             ORDER BY (a.verdict = 'STRONG') DESC NULLS LAST, (a.verdict = 'INSUFFICIENT EVIDENCE'),
+                      a.score DESC NULLS LAST, a.confidence DESC NULLS LAST, c.name""",
         {"v": verdict, "d": domain},
     ).fetchall()
 
