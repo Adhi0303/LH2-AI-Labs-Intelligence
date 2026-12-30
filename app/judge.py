@@ -22,8 +22,19 @@ OWNERSHIP_TERMS = re.compile(
     r"data (controller|processor|fiduciary)|on behalf of|proprietary (data|dataset)",
     re.I,
 )
+# "May use anonymized data to improve our services" is common and is NOT a right to license it to others.
 LICENSING_TERMS = re.compile(
-    r"licen[sc]|aggregat|de-?identif|anonymi[sz]|train|commerciali[sz]|\bown(s|ed)?\b", re.I
+    r"(?=.*\b(data|information|content|recordings|outputs?)\b)"
+    r"(?=.*(\bsub-?licen[sc]|\bany (\w+ ){0,3}purposes?\b|commerciali[sz]|\bsell\b|"
+    r"\b(company|we)\b.{0,40}\bowns?\b|\bowned by\b|(sole|exclusive) (\w+ ){0,2}property))",
+    re.I | re.S,
+)
+PARTNERSHIP_NEWS = re.compile(
+    r"\bdata(sets?)?\b|partner|collaborat|licen[sc]|alliance|letter of intent|\bloi\b|teams up|joins hands",
+    re.I,
+)
+ROUTINE_NEWS = re.compile(
+    r"\bappoint|\bhires?\b|\bnames\b.{0,40}\b(ceo|cto|cfo|vp|head)\b|\baward|\bvs\b", re.I
 )
 
 
@@ -87,13 +98,18 @@ def evaluate(judgment: Judgment, signals: list[Signal], now: datetime | None = N
         if rating > 1 and not verified:
             rating = 1
             notes.append(f"{name}: capped at 1, no verified quote")
-        if (
-            name == "timing"
-            and rating > 1
-            and not any(_recent(readable[c["signal_id"]], now) for c in verified)
-        ):
-            rating = 1
-            notes.append("timing: capped at 1, no evidence dated within 12 months")
+        if name == "timing" and rating > 1:
+            events = [
+                c["quote"]
+                for c in verified
+                if _recent(readable[c["signal_id"]], now) and not ROUTINE_NEWS.search(c["quote"])
+            ]
+            if not events:
+                rating = 1
+                notes.append("timing: capped at 1, no significant event dated within 12 months")
+            elif rating == 3 and not any(PARTNERSHIP_NEWS.search(q) for q in events):
+                rating = 2
+                notes.append("timing: capped at 2, the event is not about data or partnerships")
         if (
             name == "uniqueness_scale"
             and rating == 3

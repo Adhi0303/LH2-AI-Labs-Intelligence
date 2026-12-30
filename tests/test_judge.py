@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from conftest import claim, make_judgment, make_signals
 
 from app import judge
@@ -152,3 +153,46 @@ def test_old_news_cannot_support_good_timing():
 def test_top_scale_rating_needs_a_number():
     vague = {"rating": 3, "reason": "r", "claims": [claim("S1", "Our cardiologists label every recording")]}
     assert evaluate(uniqueness_scale=vague).dimensions["uniqueness_scale"]["rating"] == 2
+
+
+@pytest.mark.parametrize(
+    ("clause", "allowed"),
+    [  # wording based on real company terms
+        (
+            "a perpetual right and license (with the right to sublicense) to Utilize the Anonymized Patient Data",
+            True,
+        ),
+        (
+            "aggregate or anonymous data is owned by SpotDraft, which SpotDraft may use for any business purpose",
+            True,
+        ),
+        ("aggregated data shall be the sole intellectual property of the Company", True),
+        ("may utilize Customer Data in a strictly aggregated and irreversibly anonymized form for:", False),
+        ("we may use de-identified data to train, test and improve our Services", False),
+    ],
+)
+def test_improving_your_own_product_is_not_a_right_to_license(clause, allowed):
+    signals = make_signals()
+    signals[1].text = f"Customer retains all rights. {clause}"
+    ownership = {
+        "classification": "CUSTOMER_OWNED",
+        "reason": "r",
+        "claim": claim("S2", "Customer retains all rights"),
+        "licensing_rights_claim": claim("S2", clause),
+    }
+    assert (evaluate(signals, ownership=ownership).verdict == judge.STRONG) is allowed
+
+
+@pytest.mark.parametrize(
+    ("headline", "rating"),
+    [
+        ("Sanofi signs letter of intent with Acme", 3),
+        ("Acme launches a new mobile app", 2),
+        ("Acme appoints Jane Doe as VP, HR", 1),
+    ],
+)
+def test_timing_depends_on_what_the_news_is_about(headline, rating):
+    signals = make_signals()
+    signals[2].text = headline
+    timing = {"rating": 3, "reason": "r", "claims": [claim("S3", headline)]}
+    assert evaluate(signals, timing=timing).dimensions["timing"]["rating"] == rating
