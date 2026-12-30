@@ -86,3 +86,84 @@ def test_database_outage_gives_a_clear_error(client, monkeypatch):
 
     monkeypatch.setattr(db, "connect", broken)
     assert client.get("/healthz").status_code == 503
+
+
+@pytest.fixture
+def resolvable(monkeypatch):
+    monkeypatch.setattr(web, "is_public_host", lambda host: host != "typo.com")
+
+
+def add(client, company="Acme", website="acme.com"):
+    return client.post("/api/companies", json={"company": company, "website": website})
+
+
+def test_company_can_be_checked_from_the_website(client, conn, resolvable):
+    body = add(client).json()
+    assert (body["outcome"], body["worker_started"], len(client.dispatched)) == ("queued", True, 1)
+    assert client.get(f"/api/companies/{body['id']}").json()["status"] == "pending"
+    google = FakeGoogle()
+    pipeline(google).run(client.dispatched[0], "manual")
+    done = client.get(f"/api/companies/{body['id']}").json()
+    assert (done["status"], done["verdict"], google.rows()[0]["Verdict"]) == ("done", "STRONG", "STRONG")
+    again = add(client, website="https://www.acme.com/about").json()
+    assert (again["outcome"], again["id"], len(client.dispatched)) == ("existing", body["id"], 1)
+
+
+@pytest.mark.parametrize(
+    "company, website, expected",
+    [("  ", "acme.com", "name"), ("Acme", "http://127.0.0.1/", "address"), ("Acme", "typo.com", "found"),
+     ("Acme", "", "address"), ("Acme", "javascript:alert(1)", "address")],
+)  # fmt: skip
+def test_bad_submissions_are_explained_and_not_saved(client, conn, resolvable, company, website, expected):
+    response = add(client, company, website)
+    assert response.status_code == 422 and expected in response.json()["detail"]
+    assert db.list_companies(conn) == [] and client.dispatched == []
+
+
+def test_submission_is_kept_when_github_does_not_start(client, conn, resolvable, monkeypatch):
+    def fail(run_id):
+        raise RuntimeError("GitHub returned HTTP 500")
+
+    monkeypatch.setattr(web, "dispatch_workflow", fail)
+    response = add(client)
+    assert response.status_code == 202 and response.json()["worker_started"] is False
+    google = FakeGoogle()
+    pipeline(google).run()  # the next scheduled run
+    assert google.rows()[0]["Status"] == "DONE"
+
+
+def test_repeated_submissions_cannot_start_endless_runs(client, conn, resolvable):
+    add(client)
+    conn.execute("UPDATE runs SET status = 'failed', finished_at = now()")  # run ended, company still waiting
+    for _ in range(5):
+        assert add(client).status_code == 202
+    assert len(client.dispatched) == 1
+
+
+def test_submission_joins_a_run_that_is_already_active(client, resolvable):
+    client.post("/api/runs")
+    assert add(client).json()["worker_started"] and len(client.dispatched) == 1
+
+
+def test_submission_limit_is_reported(client, resolvable, monkeypatch):
+    monkeypatch.setattr(web.config, "DAILY_SUBMISSION_LIMIT", 0)
+    response = add(client)
+    assert response.status_code == 429 and "Sheet" in response.json()["detail"]
+
+
+def test_statistics_show_totals_and_no_settings(client):
+    pipeline(FakeGoogle(["Acme", "acme.com"])).run()
+    stats = client.get("/api/stats").json()
+    assert (stats["companies"], stats["jobs_done"], stats["models"]) == (1, 1, {"fake-model": 1})
+    assert stats["sheet"]["status"] == "in sync"
+    assert not any(word in str(stats).lower() for word in ("postgres", "key", "token", "password"))
+
+
+def test_pages_show_the_quote_behind_the_verdict_and_the_help(client):
+    pipeline(FakeGoogle(["Acme", "acme.com"])).run()
+    home = client.get("/").text
+    assert "Check a company" in home and "How to use this" in home and "Company says it owns it" in home
+    company = client.get("/api/companies").json()[0]
+    page = client.get(f"/companies/{company['id']}").text
+    assert "<mark>The Company owns all recordings it collects</mark>" in page
+    assert client.get("/static/app.css").status_code == client.get("/static/app.js").status_code == 200

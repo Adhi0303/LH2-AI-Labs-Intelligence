@@ -1,9 +1,16 @@
 # LH2 Company Intelligence Agent
 
-Add a company to a Google Sheet. The agent researches it using public sources, judges whether it could license data to LH2 AI Labs, and writes the verdict and its evidence back to the Sheet.
+Add a company to a Google Sheet, or type it into the web app. The agent researches it using public sources, judges whether it could license data to LH2 AI Labs, and writes the verdict and its evidence back to the Sheet.
 
 - **Live app:** https://lh2-company-intelligence.onrender.com (may take about a minute to wake up)
 - **Google Sheet:** https://docs.google.com/spreadsheets/d/1jEJxqwpw6FC88KzvHkUIBwoIc0sd_WxFsotTs4bar-E/edit
+
+## How to use it
+
+1. **From the web app:** enter a company's name and website and press "Research company". The page follows the progress and links to the verdict. The company is also added to the Sheet.
+2. **From the Sheet:** fill in `Company` and `Website` on an empty row, then press "Run now" in the web app or wait for the schedule.
+
+"How to use this" in the web app explains the verdicts, scores and confidence.
 
 ## What "fit" means
 
@@ -33,7 +40,7 @@ The LLM rates four dimensions from 0 to 3, for a total out of 12.
 | STRONG | Score of 9 or more, confidence of 60 or more, **and** a quoted right to the data |
 | POTENTIAL | Everything else, including good companies whose data rights are unknown |
 
-**Confidence (0-100)** measures the evidence, not the company. It rises with readable pages, independent sources, verified quotes and recent dates. It falls with conflicting sources and rejected quotes, and is capped when ownership is unknown or nothing independent supports the claims. The weights are a reasoned starting point and have not been calibrated against real partnership outcomes.
+**Confidence (0-100)** measures the evidence, not the company. It never goes above 95, because public pages alone cannot prove a deal is possible. It rises with readable pages, independent publishers, verified quotes and recent dates. It falls with conflicting sources and rejected quotes. It is capped when ownership is unknown, when nothing independent supports the claims, or when the website may not belong to the company. Only news counts as independent, one point per publisher: the company's own website and GitHub do not, and reprints of the same story are dropped. The weights are a reasoned starting point and have not been calibrated against real partnership outcomes.
 
 ### How claims stay grounded
 
@@ -58,7 +65,7 @@ PostgreSQL (Neon): companies, runs, jobs, signals, assessments
     ^
     |
 Web app (Docker, on Render): results page + API
-    +-- "Run now" starts the worker through the GitHub API
+    +-- "Run now" and "Research company" start the worker through the GitHub API
 ```
 
 | Choice | Why |
@@ -69,6 +76,8 @@ Web app (Docker, on Render): results page + API
 | Gemini Flash-Lite, then Groq | Free models are often busy or rate limited, so there are two fallbacks |
 | One LLM call, no agent framework | Easier to test and explain, and uses less free quota |
 | Service account | Signs in to Google Sheets without anyone's personal login |
+| The worker, not the web app, writes to the Sheet | The public website never holds the Google key |
+| "Run now" and the form need no API key | Reviewers can use them straight away. Limits protect the free quota instead: one run at a time, a pause between runs, 20 new companies and 100 AI assessments a day |
 
 ### Signals
 
@@ -85,16 +94,18 @@ Only public pages are read. Logins, CAPTCHAs and bot walls are recorded as "bloc
 | Problem | What happens |
 |---|---|
 | A website is down or blocks us | It is recorded, other sources continue, and confidence drops |
-| One company crashes | Only that job fails, with up to 3 attempts. The batch continues |
+| One company crashes | Only that job fails, with up to 3 attempts. The batch continues, and the last good verdict stays |
 | The LLM returns broken JSON | One repair attempt, then the next model |
 | The LLM is rate limited | Next model, then the next run. This does not use up an attempt |
 | The worker is killed | Its job lease expires and a later run picks the job up |
-| Writing to the Sheet fails | The verdict is safe in the database and the next run repairs the Sheet |
+| A slow worker comes back after its job was taken over | Its result is refused, because every claim has its own ID |
+| GitHub does not start a worker | The company is saved, the page says so, and the next scheduled run researches it |
+| Writing to the Sheet fails | The verdict is safe in the database, the Sheet error is recorded separately, and the next run repairs the Sheet |
 | A row is duplicated | It is marked DUPLICATE and researched once. Companies are matched by domain |
 | Rows are sorted or edited | Every run compares the Sheet with the database and fixes differences |
 | Two runs start together | A database constraint allows only one active run and one job per company |
 
-Because anyone with the link can edit the Sheet, its contents are treated as untrusted. Internal network addresses are refused, scraped text cannot run as a formula, and web text is passed to the LLM as evidence rather than instructions. The LLM has no tools, so an injected instruction cannot trigger an action.
+Anyone can edit the Sheet or use the form, so their contents are treated as untrusted. All browser traffic goes through a small local proxy ([`app/guard.py`](app/guard.py)) that refuses internal network addresses, including through redirects, embedded content and DNS changes. Scraped text cannot run as a formula, and web text is passed to the LLM as evidence rather than instructions. The LLM has no tools, so an injected instruction cannot trigger an action.
 
 ## Running it
 
@@ -102,10 +113,12 @@ Because anyone with the link can edit the Sheet, its contents are treated as unt
 
 | Endpoint | Purpose |
 |---|---|
+| `POST /api/companies` | Add a company: `{"company": "...", "website": "..."}` |
 | `POST /api/runs` | Start a run, or return the one already active |
 | `GET /api/runs/{id}` | Run progress and job status |
 | `GET /api/companies?verdict=STRONG` | Results, with optional `verdict` and `domain` filters |
 | `GET /api/companies/{id}` | Full assessment, evidence and sources |
+| `GET /api/stats` | Totals, timings, models used, sources read, Sheet status |
 | `GET /healthz` | App and database health |
 
 A company is researched again after 7 days, after 1 day if evidence was insufficient, or when its name or website changes.
@@ -136,7 +149,7 @@ docker run -d -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test -e POSTGRES_DB=t
 pytest
 ```
 
-Tests use a real PostgreSQL database with a fake Sheet, web and LLM, so they need no keys. They cover poor fits, invented quotes, unknown and customer ownership, rate limits, crashes, restarts, simultaneous runs and Sheet failures. [`ci.yml`](.github/workflows/ci.yml) runs them on every push and builds both images.
+Tests use a real PostgreSQL database with a fake Sheet, web and LLM, so they need no keys. One test opens a real browser to check that internal addresses stay unreachable. The rest cover poor fits, invented quotes, unknown and customer ownership, rate limits, crashes, restarts, simultaneous runs, website submissions and Sheet failures. [`ci.yml`](.github/workflows/ci.yml) runs them on every push and builds both images.
 
 ## Known limitations
 

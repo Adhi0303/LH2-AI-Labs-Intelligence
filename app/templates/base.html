@@ -1,49 +1,47 @@
+{% macro pips(details) %}<span class="pips" aria-hidden="true">{% for key in dimensions %}{% set r = (details.dimensions or {}).get(key, {}).rating or 0 %}<span>{% for n in range(3) %}<i{% if n < r %} class="on"{% endif %}></i>{% endfor %}</span>{% endfor %}</span>{% endmacro %}
+{% macro when(moment) %}<time datetime="{{ moment.isoformat() }}">{{ moment.strftime('%d %b %Y, %H:%M') }} UTC</time>{% endmacro %}
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Data partner research{% endblock %}</title>
-<style>
-:root { --ink:#17211c; --soft:#5b6860; --line:#d9dfda; --paper:#f7f9f6; --card:#fff; --accent:#0b6b4b;
-  --strong:#0b6b4b; --potential:#8a5a00; --low:#6b7280; --none:#9b3b2f; }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 system-ui,"Segoe UI",sans-serif; }
-main,header { max-width:1080px; margin:0 auto; padding:0 20px; }
-header { padding-top:32px; display:flex; flex-wrap:wrap; gap:16px; justify-content:space-between; align-items:flex-start; }
-h1 { font-size:28px; line-height:1.2; margin:0 0 6px; letter-spacing:-.01em; }
-h2 { font-size:18px; margin:32px 0 10px; }
-p { margin:0 0 10px; max-width:70ch; }
-a { color:var(--accent); }
-.soft { color:var(--soft); } .small { font-size:14px; }
-button,.button { font:inherit; font-weight:600; border:1px solid var(--accent); border-radius:6px; padding:9px 16px;
-  background:var(--accent); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
-.button { background:transparent; color:var(--accent); }
-button:disabled { opacity:.55; cursor:wait; }
-:focus-visible { outline:3px solid #7cc4a8; outline-offset:2px; }
-.actions { display:flex; gap:10px; flex-wrap:wrap; }
-.filters { display:flex; flex-wrap:wrap; gap:8px; margin:24px 0 12px; }
-.filters a { padding:5px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); text-decoration:none; font-size:14px; }
-.filters a[aria-current] { border-color:var(--ink); font-weight:600; }
-.company { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px; margin-bottom:10px;
-  display:grid; grid-template-columns:minmax(0,1fr) 190px; gap:8px 24px; }
-.company h3 { margin:0; font-size:18px; } .company p { margin:6px 0 0; }
-.numbers { text-align:right; font-variant-numeric:tabular-nums; }
-.numbers b { font-size:22px; }
-.verdict { font-weight:700; font-size:14px; }
-.STRONG { color:var(--strong); } .POTENTIAL { color:var(--potential); } .LOW { color:var(--low); } .INSUFFICIENT { color:var(--none); }
-.panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px; }
-table { width:100%; border-collapse:collapse; font-size:15px; } th,td { text-align:left; vertical-align:top; padding:9px 10px 9px 0; border-top:1px solid var(--line); }
-tr:first-child th, tr:first-child td { border-top:0; } th { font-weight:600; width:190px; }
-blockquote { margin:4px 0; padding-left:12px; border-left:3px solid var(--line); overflow-wrap:anywhere; }
-.scroll { overflow-x:auto; } td { overflow-wrap:anywhere; }
-footer { max-width:1080px; margin:40px auto; padding:0 20px; color:var(--soft); font-size:14px; }
-@media (max-width:640px) { .company { grid-template-columns:1fr; } .numbers { text-align:left; } th { width:120px; } }
-</style>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%2316233b'/><rect x='3' y='6' width='10' height='4' fill='%23ffe66b'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Source+Serif+4:opsz,wght@8..60,400&display=swap">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
 </head>
 <body>
 {% block body %}{% endblock %}
-<footer>Verdicts are research leads based on public pages, not legal findings about data rights.
-<a href="{{ repo_url }}">Code and method</a> · <a href="/docs">API</a></footer>
+<dialog id="help" aria-labelledby="help-title"><div class="help">
+  <header><h2 id="help-title">How to use this</h2><button type="button" data-close autofocus>Close</button></header>
+  <p>This tool researches a company and judges whether it could license data to LH2 for AI training. There are two ways to add one.</p>
+  <h3>Use the form on this site</h3>
+  <ol>
+    <li>Enter the company's name and website under "Check a company".</li>
+    <li>Select <b>Research company</b> and wait. It usually takes a few minutes.</li>
+    <li>Open the verdict. The company is also added to the Sheet.</li>
+  </ol>
+  <h3>Use the Google Sheet</h3>
+  <ol>
+    <li><a href="{{ sheet_url() }}" target="_blank" rel="noopener">Open the Sheet</a> and fill in <b>Company</b> and <b>Website</b> on an empty row. Leave the other columns blank.</li>
+    <li>Come back and select <b>Run now</b>, or wait. New rows are also picked up automatically, about every 15 minutes.</li>
+    <li>The verdict appears in the same row and on this site.</li>
+  </ol>
+  <h3>What the verdicts mean</h3>
+  <dl>
+    <dt class="STRONG">Strong</dt><dd>Good match, solid evidence, and a quoted right to the data. Contact first.</dd>
+    <dt class="POTENTIAL">Potential</dt><dd>Worth a conversation. Usually it is not clear who may license the data.</dd>
+    <dt class="LOW">Low</dt><dd>Its data does not match what LH2 needs.</dd>
+    <dt class="INSUFFICIENT">Not enough evidence</dt><dd>Too little could be read to judge fairly. This is not a rejection.</dd>
+  </dl>
+  <h3>Score and confidence</h3>
+  <p><b>Score</b> says how promising the company looks: four ratings from 0 to 3, for a total of 12. The four small groups of bars show them in order: match with LH2, private data, uniqueness and scale, timing. <b>Confidence</b> says how much evidence supports that. A high score with low confidence means "check before you act".</p>
+  <h3>Before you rely on a verdict</h3>
+  <p>Open the company and read the highlighted text. It is quoted from the source, with a link. Verdicts are research leads, not legal advice.</p>
+</div></dialog>
+<footer><div class="wrap">Based on public pages only. <a href="{{ repo_url }}">Code and method</a>, <a href="/docs">API</a></div></footer>
 </body>
 </html>

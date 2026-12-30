@@ -62,13 +62,28 @@ def quote_exists(quote: str, text: str) -> bool:
     return len(cleaned) >= 10 and f" {cleaned} " in f" {normalize(text)} "
 
 
+GENERIC_NAME_WORDS = set(
+    "the and inc ltd llp pvt private limited company group india technologies labs".split()
+)
+
+
+def name_on_site(company: str, signals: list[Signal]) -> bool:
+    """Do the website's pages or address contain any distinctive word of the company's name?"""
+    pages = [s for s in signals if s.source_type == "website" and s.status == "ok"]
+    words = [w for w in normalize(company).split() if len(w) >= 3 and w not in GENERIC_NAME_WORDS]
+    text = normalize(" ".join(f"{s.url} {s.text}" for s in pages))
+    return not words or not text or any(w in text for w in words)
+
+
 def _recent(signal: Signal, now: datetime) -> bool:
     return bool(signal.published_at) and now - timedelta(days=365) <= signal.published_at <= now + timedelta(
         days=1
     )
 
 
-def evaluate(judgment: Judgment, signals: list[Signal], now: datetime | None = None) -> Result:
+def evaluate(
+    judgment: Judgment, signals: list[Signal], now: datetime | None = None, company: str = ""
+) -> Result:
     now = now or datetime.now(UTC)
     readable = {s.ref: s for s in signals if s.status == "ok"}
     notes: list[str] = []
@@ -86,6 +101,7 @@ def evaluate(judgment: Judgment, signals: list[Signal], now: datetime | None = N
             **claim.model_dump(),
             "url": signal.url,
             "source_type": signal.source_type,
+            "publisher": signal.publisher,
             "published_at": signal.published_at.date().isoformat() if signal.published_at else None,
         }
 
@@ -138,9 +154,10 @@ def evaluate(judgment: Judgment, signals: list[Signal], now: datetime | None = N
 
     # 3. Confidence measures evidence, not how good the company looks.
     everything = claims + [c for c in (ownership_claim, rights) if c]
-    quotes = {(c["signal_id"], normalize(c["quote"])) for c in everything}
+    quotes = {normalize(c["quote"]) for c in everything}  # the same words count once, wherever they appear
     pages = sum(s.source_type == "website" for s in readable.values())
-    independent = {c["source_type"] for c in everything} - {"website"}
+    # Only news counts as independent, one point per publisher. The website and GitHub are the company's own.
+    independent = {c["publisher"] or c["url"] for c in everything if c["source_type"] == "news"}
     conflicts = [c for c in judgment.conflicts if len({i for i in c.signal_ids if i in readable}) >= 2]
 
     confidence = 30 if pages >= 2 else 15 if pages == 1 else 0
@@ -154,13 +171,19 @@ def evaluate(judgment: Judgment, signals: list[Signal], now: datetime | None = N
         confidence = min(confidence, 70)
     if not independent:
         confidence = min(confidence, 60)
-    confidence = max(0, min(100, confidence))
+    identity = judgment.identity_match
+    if identity == "yes" and not name_on_site(company, signals):
+        identity = "unclear"
+    if identity == "unclear":
+        confidence = min(confidence, 50)
+        notes.append("confidence: capped at 50, not certain this website belongs to the company")
+    confidence = max(0, min(95, confidence))  # public pages alone never make anything certain
 
     # 4. Verdict: first matching rule wins.
     score = sum(d["rating"] for d in dimensions.values())
     alignment, private = dimensions["domain_alignment"]["rating"], dimensions["private_data"]["rating"]
     may_license = ownership == "COMPANY_OWNED" or (ownership == "MIXED" and rights is not None)
-    if judgment.identity_match == "no":
+    if identity == "no":
         verdict = INSUFFICIENT
         notes.append("the website does not appear to belong to this company")
     elif confidence < 30 or (pages == 0 and len(independent) < 2):

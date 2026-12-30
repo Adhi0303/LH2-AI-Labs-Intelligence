@@ -15,6 +15,7 @@ class Signal:
     kind: str = ""  # home, terms, about, headline...
     text: str = ""
     published_at: datetime | None = None
+    publisher: str = ""  # who published it, for news
     ref: str = ""  # S1, S2... used by the LLM to cite evidence
 
 

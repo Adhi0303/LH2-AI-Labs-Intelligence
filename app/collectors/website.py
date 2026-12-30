@@ -8,12 +8,14 @@ import time
 from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
+import requests
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import TimeoutError as BrowserTimeout
 from playwright.sync_api import sync_playwright
 
+from app.guard import GuardProxy
 from app.models import Signal
-from app.urls import USER_AGENT, company_key, is_public_host, safe_get
+from app.urls import USER_AGENT, company_key, is_public_host
 
 PAGE_TIMEOUT_MS = 25_000
 TOTAL_BUDGET_SECONDS = 120
@@ -90,11 +92,15 @@ def find_github_org(links: list[dict]) -> str | None:
     return None
 
 
-def _robots(url: str) -> RobotFileParser | None:
+def _robots(url: str, proxy: str) -> RobotFileParser | None:
     parts = urlsplit(url)
     try:
-        response = safe_get(f"{parts.scheme}://{parts.netloc}/robots.txt", timeout=8)
-    except Exception:
+        with requests.Session() as session:
+            session.trust_env = False
+            session.proxies = {"http": proxy, "https": proxy}
+            session.headers["User-Agent"] = USER_AGENT
+            response = session.get(f"{parts.scheme}://{parts.netloc}/robots.txt", timeout=8)
+    except requests.RequestException:
         return None
     if response.status_code != 200 or "<html" in response.text[:500].lower():
         return None
@@ -136,10 +142,22 @@ def _read(page, url: str, kind: str) -> Signal:
     return Signal("website", "ok", final, kind, text[:MAX_TEXT])
 
 
+def open_browser(playwright, proxy: str):
+    """Chromium that can only reach the network through the guard proxy, including for WebRTC."""
+    return playwright.chromium.launch(
+        proxy={"server": proxy}, args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+    )
+
+
 def collect(website: str) -> tuple[list[Signal], str | None]:
     """Returns page signals and the GitHub organization the site links to, if any."""
+    with GuardProxy() as guard:
+        return _collect(website, guard.url)
+
+
+def _collect(website: str, proxy: str) -> tuple[list[Signal], str | None]:
     deadline = time.monotonic() + TOTAL_BUDGET_SECONDS
-    robots = _robots(website)
+    robots = _robots(website, proxy)
 
     def allowed(url: str) -> bool:
         return robots is None or robots.can_fetch(USER_AGENT, url)
@@ -148,7 +166,7 @@ def collect(website: str) -> tuple[list[Signal], str | None]:
         return [Signal("website", "blocked", website, "home", "robots.txt disallows this page")], None
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = open_browser(p, proxy)
         try:
             page = browser.new_context(locale="en-US").new_page()
             page.route(

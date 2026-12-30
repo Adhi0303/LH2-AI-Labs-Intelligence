@@ -1,43 +1,68 @@
 {% extends "base.html" %}
+{% from "base.html" import when with context %}
 {% block title %}{{ c.name }}{% endblock %}
-{% macro source(url, label) %}{% if url is web_url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }}{% endif %}{% endmacro %}
+{% macro link(url, label) %}{% if url is web_url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }}{% endif %}{% endmacro %}
+{% macro origin(e) %}{{ {'website': 'Company website', 'news': 'News', 'github': 'Company GitHub'}.get(e.source_type, e.source_type) }}{% endmacro %}
+{% macro cite(e) %}<figcaption>{{ link(e.url, origin(e)) }}{% if e.published_at %}, {{ e.published_at }}{% endif %}. {{ 'Stated by the source' if e.type == 'FACT' else 'Our inference' }}: {{ e.statement }}</figcaption>{% endmacro %}
 {% block body %}
-<header><div>
-  <p class="small"><a href="/">All companies</a></p>
-  <h1>{{ c.name }}</h1>
-  <p class="small soft">{{ source(c.website, c.company_key) }}{% if c.assessed_at %} · assessed {{ c.assessed_at.strftime('%d %b %Y %H:%M') }} UTC{% if c.model %} with {{ c.model }}{% endif %}{% endif %}</p>
-</div></header>
-<main>
-{% if not c.verdict %}<div class="panel">No assessment yet. Status: {{ c.job_status or 'waiting' }}{% if c.job_error %}. {{ c.job_error }}{% endif %}</div>
-{% else %}
-  <div class="panel">
-    <p><b class="{{ c.verdict.split()[0] }}">{{ c.verdict|capitalize }}</b> · {{ c.score }} / 12 · {{ c.confidence }}% confidence</p>
-    <p>{{ d.reasoning }}</p>
-    <p><b>Ask them:</b> {{ d.follow_up_question }}</p>
-  </div>
-  <h2>Assessment</h2>
-  <div class="panel scroll"><table>
-    <tr><th>Data asset</th><td>{{ c.data_asset }}</td></tr>
-    <tr><th>LH2 domain</th><td>{{ c.domain }}</td></tr>
-    <tr><th>Ownership</th><td>{{ c.ownership|replace('_', ' ')|capitalize }}. {% if c.ownership == 'UNKNOWN' %}No source states who owns the data, so any comment about ownership here is an inference.{% else %}{{ d.ownership_reason }}{% endif %}</td></tr>
-    <tr><th>Biggest risk</th><td>{{ d.biggest_risk }}</td></tr>
-    <tr><th>Unknowns</th><td>{% for u in d.unknowns %}<div>{{ u }}</div>{% endfor %}</td></tr>
-    {% for name, dim in d.dimensions.items() %}<tr><th>{{ name|replace('_', ' ')|capitalize }}</th><td><b>{{ dim.rating }} / 3</b> {{ dim.reason }}</td></tr>{% endfor %}
-    {% for x in d.conflicts %}<tr><th>Conflict</th><td>{{ x.description }} ({{ x.signal_ids|join(', ') }})</td></tr>{% endfor %}
-    {% for note in d.notes %}<tr><th>Rule applied</th><td>{{ note }}</td></tr>{% endfor %}
-  </table></div>
-  <h2>Evidence</h2>
-  <div class="panel scroll"><table>
-    {% for e in [d.licensing_claim, d.ownership_claim]|select|list + d.claims %}
-    <tr><th>{{ e.type|capitalize }}</th><td>{{ e.statement }}<blockquote>{{ e.quote }}</blockquote>
-      <span class="small soft">{{ source(e.url, e.source_type|capitalize + ' ' + e.signal_id) }}{% if e.published_at %}, {{ e.published_at }}{% endif %}</span></td></tr>
-    {% else %}<tr><td>No verified evidence.</td></tr>{% endfor %}
-  </table></div>
-  {% if d.rejected_quotes %}<p class="small soft">{{ d.rejected_quotes }} proposed quote(s) were dropped because they did not match the source.</p>{% endif %}
-  <h2>Sources checked</h2>
-  <div class="panel scroll"><table>
-    {% for s in c.signals %}<tr><th>{{ s.ref }} {{ s.source_type }}</th><td>{{ source(s.url, s.kind or s.source_type) }}: {{ s.status|replace('_', ' ') }}{% if s.status != 'ok' %}. {{ s.text }}{% endif %}</td></tr>{% endfor %}
-  </table></div>
-{% endif %}
+<div class="wrap">
+  <p class="back"><a href="/">All companies</a></p>
+  <header class="lead">
+    <div>
+      <h1>{{ c.name }}</h1>
+      <p class="soft">{{ link(c.website, c.company_key) }}</p>
+      {% if c.verdict %}
+      <p class="reason">{{ d.reasoning }}</p>
+      <div class="ask"><span class="small soft">Ask them</span><p>{{ d.follow_up_question }}</p></div>
+      {% else %}<p class="reason">{{ {'pending': 'Waiting for a worker to start.', 'running': 'Research is in progress.', 'retry': 'This will be tried again on the next run.'}.get(c.job_status, 'No verdict yet.') }}{% if c.job_error %} {{ c.job_error }}{% endif %}</p>{% endif %}
+    </div>
+    {% if c.verdict %}
+    <dl class="score">
+      <div><dt>Verdict</dt><dd class="{{ c.verdict.split()[0] }}">{{ verdicts[c.verdict] }}</dd></div>
+      <div><dt>Score</dt><dd>{{ c.score }} of 12</dd></div>
+      <div><dt>Confidence</dt><dd>{{ c.confidence }}%</dd></div>
+      <div><dt>LH2 domain</dt><dd>{{ c.domain }}</dd></div>
+      <div><dt>Researched</dt><dd>{{ when(c.assessed_at) }}</dd></div>
+    </dl>
+    {% endif %}
+  </header>
+</div>
+{% if c.verdict %}
+{% if c.job_status == 'failed' %}<div class="wrap"><p class="error">The latest research failed ({{ c.job_error }}), so this is the last successful verdict.</p></div>{% endif %}
+<section class="clause"><div class="wrap">
+  <h2>Can they license the data?</h2>
+  <p class="answer">{{ license_answer(c) }}.{% if c.ownership == 'UNKNOWN' %} No page we read says who owns the data.{% elif d.licensing_claim %} This is the clause:{% endif %}</p>
+  {% for e in [d.licensing_claim, d.ownership_claim]|select|unique(attribute='quote') %}
+  <figure><blockquote><mark>{{ e.quote }}</mark></blockquote>{{ cite(e) }}</figure>
+  {% endfor %}
+</div></section>
+<main class="wrap">
+  <section class="section"><h2>Why this score</h2>
+    {% for key, label in dimensions.items() %}{% set dim = (d.dimensions or {}).get(key) %}{% if dim %}
+    <div class="dimension">
+      <div><h3>{{ label }}</h3><span class="soft">{{ dim.rating }} of 3</span><span class="pips" aria-hidden="true"><span>{% for n in range(3) %}<i{% if n < dim.rating %} class="on"{% endif %}></i>{% endfor %}</span></span></div>
+      <div><p>{{ dim.reason }}</p>
+        {% for e in d.claims if e.dimension == key %}<figure class="quote"><blockquote>{{ e.quote }}</blockquote>{{ cite(e) }}</figure>{% endfor %}</div>
+    </div>{% endif %}{% endfor %}
+    {% if not d.dimensions %}<p class="soft">Nothing could be read, so nothing was scored.</p>{% endif %}
+  </section>
+  <section class="section columns">
+    <div><h2>Likely data</h2><p>{{ c.data_asset }}</p></div>
+    <div><h2>Biggest risk</h2><p>{{ d.biggest_risk }}</p></div>
+    <div><h2>What we could not find out</h2><ul>{% for u in d.unknowns %}<li>{{ u }}</li>{% endfor %}</ul></div>
+    {% if d.conflicts %}<div><h2>Sources disagree</h2><ul>{% for x in d.conflicts %}<li>{{ x.description }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if d.notes or d.rejected_quotes %}<div><h2>Checks that lowered the result</h2><ul>
+      {% for note in d.notes %}<li>{{ note|replace('_', ' ')|capitalize }}</li>{% endfor %}
+      {% if d.rejected_quotes %}<li>{{ d.rejected_quotes }} quote{{ 's' if d.rejected_quotes > 1 }} dropped because the source did not contain the exact words</li>{% endif %}</ul></div>{% endif %}
+  </section>
+  <section class="section"><h2>Sources checked</h2>
+    <div class="scroll"><table class="sources"><thead><tr><th>Source</th><th>Page</th><th>Result</th></tr></thead><tbody>
+    {% for s in c.signals %}<tr><td>{{ origin(s) }}</td>
+      <td>{{ link(s.url, s.text if s.source_type == 'news' and s.status == 'ok' else (s.kind or s.source_type)|capitalize) }}{% if s.published_at %} <span class="soft">{{ s.published_at.strftime('%d %b %Y') }}</span>{% endif %}</td>
+      <td>{% if s.status == 'ok' %}Read{% else %}{{ s.status|replace('_', ' ')|capitalize }}: {{ s.text }}{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if c.model %}<p class="small soft" style="margin-top:12px">Judged with {{ c.model }}. Every quote and rule was then checked by code.</p>{% endif %}
+  </section>
 </main>
+{% endif %}
 {% endblock %}

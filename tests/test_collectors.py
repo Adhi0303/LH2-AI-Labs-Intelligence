@@ -85,3 +85,18 @@ def test_one_broken_source_does_not_stop_the_others(monkeypatch):
     assert [(s.ref, s.source_type, s.status) for s in signals] == [
         ("S1", "website", "error"), ("S2", "news", "ok"), ("S3", "github", "not_found"),
     ]  # fmt: skip
+
+
+def test_syndicated_copies_count_as_one_story():
+    def item(title, publisher, day):
+        return (f"<item><title>{title} - {publisher}</title><link>https://n/{publisher}</link>"
+                f"<pubDate>Mon, {day:02d} Dec 2025 10:00:00 GMT</pubDate>"
+                f'<source url="https://{publisher}">{publisher}</source></item>')  # fmt: skip
+
+    feed = "<rss>" + "".join([
+        item("Acme appoints Jane Rao as chief people officer", "a.com", 1),
+        item("Jane Rao joins Acme as chief people officer", "b.com", 2),
+        item("Acme raises $20 million from Sequoia", "c.com", 3),
+    ]) + "</rss>"  # fmt: skip
+    found = news.parse(feed, "Acme", "acme.com")
+    assert [s.publisher for s in found] == ["c.com", "b.com"]  # newest first, one copy of the appointment

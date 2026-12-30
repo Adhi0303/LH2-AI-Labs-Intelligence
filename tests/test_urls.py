@@ -28,15 +28,11 @@ def test_invalid_or_internal_addresses_are_refused(raw):
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "::1"])
 def test_domain_pointing_inside_the_network_is_not_public(monkeypatch, address):
-    monkeypatch.setattr(urls.socket, "getaddrinfo", lambda *a: [(0, 0, 0, "", (address, 0))])
+    monkeypatch.setattr(urls.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (address, 0))])
     assert not urls.is_public_host("evil.com")
 
 
-def test_redirect_to_internal_address_is_refused(monkeypatch):
-    class Redirect:
-        is_redirect, url, headers = True, "https://evil.com/", {"location": "http://169.254.169.254/"}
-
-    monkeypatch.setattr(urls, "is_public_host", lambda host: host == "evil.com")
-    monkeypatch.setattr(urls.requests, "get", lambda *a, **k: Redirect())
-    with pytest.raises(urls.InvalidURL):
-        urls.safe_get("https://evil.com/")
+def test_one_internal_address_among_public_ones_is_enough_to_refuse(monkeypatch):
+    answers = [(0, 0, 0, "", ("93.184.215.14", 0)), (0, 0, 0, "", ("::ffff:10.0.0.5", 0))]
+    monkeypatch.setattr(urls.socket, "getaddrinfo", lambda *a, **k: answers)
+    assert urls.public_addresses("mixed.com") == []

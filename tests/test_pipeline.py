@@ -1,6 +1,7 @@
 """End-to-end runs against real PostgreSQL, with a fake Sheet, web and LLM."""
 
 import threading
+import time
 
 import pytest
 from conftest import connect, make_judgment, make_signals
@@ -33,6 +34,10 @@ class FakeGoogle:
             return FakeResponse({"values": [list(r) for r in self.grid]})
         if self.fail_writes:
             return FakeResponse({}, 403)
+        if ":append" in url:
+            assert "valueInputOption=RAW" in url and "insertDataOption=INSERT_ROWS" in url
+            self.grid += [[v or "" for v in row] for row in json["values"]]
+            return FakeResponse({})
         assert json["valueInputOption"] == "RAW"
         for item in json["data"]:
             cell = item["range"].split("!")[1]
@@ -49,11 +54,18 @@ class FakeGoogle:
         return [dict(zip(self.grid[0], r + [""] * 20, strict=False)) for r in self.grid[1:]]
 
 
+def fake_site(name, url, key):
+    signals = make_signals()
+    for signal in signals:
+        signal.url = signal.url.replace("acme.com", key)
+    return signals
+
+
 def pipeline(google, collect=None, assess=None):
     return Pipeline(
         Sheet(google, "sheet-id"),
         connect,
-        collect or (lambda name, url, key: make_signals()),
+        collect or fake_site,
         assess or (lambda name, url, signals: (make_judgment(), "fake-model")),
     )
 
@@ -162,6 +174,9 @@ def test_failed_sheet_write_is_repaired_by_the_next_run(conn):
     google.fail_writes = True
     assert pipeline(google).run() == 1  # visible failure
     assert count(conn, "assessments") == 2  # but the verdict is safe
+    run = db.latest_run(conn)
+    assert (run["status"], run["error"]) == ("done", None) and "403" in run["sheet_error"]
+    assert db.stats(conn)["sheet"]["status"] == "failed"
     google.fail_writes = False
     assert pipeline(google).run() == 0
     assert google.rows()[1]["Verdict"] == "STRONG" and count(conn, "assessments") == 2
@@ -258,3 +273,109 @@ def test_database_failure_is_visible():
 
     with pytest.raises(db.psycopg.OperationalError):  # non-zero exit, so GitHub marks the run failed
         Pipeline(Sheet(FakeGoogle(), "x"), broken).run()
+
+
+def test_failed_research_keeps_the_last_good_verdict(conn):
+    google = FakeGoogle(["Acme", "acme.com"])
+    pipeline(google).run()
+    google.grid[1][0] = "Acme Health"  # an edit asks for fresh research, which then fails
+
+    def broken(*args):
+        raise RuntimeError("site down")
+
+    for _ in range(3):
+        pipeline(google, broken).run()
+        conn.execute("UPDATE jobs SET next_attempt_at = now()")
+    row, company = google.rows()[0], db.list_companies(conn)[0]
+    assert (company["job_status"], company["verdict"]) == ("failed", "STRONG")
+    assert row["Verdict"] == "STRONG" and row["Status"].startswith("FAILED: RuntimeError")
+
+
+def test_slow_research_keeps_its_lease(conn):
+    def slow(name, url, key):
+        conn.execute("UPDATE jobs SET lease_until = now() - interval '1 minute'")  # as if time had passed
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if conn.execute("SELECT lease_until > now() AS ok FROM jobs").fetchone()["ok"]:
+                return make_signals()
+            time.sleep(0.02)
+        raise AssertionError("lease was not renewed")
+
+    slow_pipeline = pipeline(FakeGoogle(["Acme", "acme.com"]), slow)
+    slow_pipeline.lease_renewal_seconds = 0.05
+    assert slow_pipeline.run() == 0
+    assert slow_pipeline.counts["done"] == 1
+
+
+def test_worker_that_lost_its_job_cannot_write(conn):
+    db.upsert_company(conn, "acme.com", "Acme", "https://acme.com/")
+    run = db.start_run(conn, None, "schedule")
+    db.queue_due_companies(conn, ["acme.com"], run["id"])
+    old = db.claim_job(conn, run["id"])
+    conn.execute("UPDATE jobs SET lease_until = now() - interval '1 minute'")
+    new = db.claim_job(conn, run["id"])
+    assert old["id"] == new["id"] and old["claim_id"] != new["claim_id"]
+    assert not db.renew_lease(conn, old) and db.renew_lease(conn, new)
+
+    late = pipeline(FakeGoogle())
+    assert late.process(conn, old) == "lost"  # its result is thrown away
+    db.fail_job(conn, old, "late failure")  # and its error does not touch the new attempt
+    assert (count(conn, "signals"), count(conn, "assessments")) == (0, 0)
+    assert conn.execute("SELECT status FROM jobs").fetchone()["status"] == "running"
+    assert late.process(conn, new) == "done"
+    assert count(conn, "assessments") == 1
+
+
+def test_same_run_dispatched_twice_starts_once(conn):
+    run, outcome = db.request_run(conn)
+    assert outcome == "created"
+    assert db.start_run(conn, str(run["id"]), "manual")["id"] == run["id"]
+    assert db.start_run(conn, str(run["id"]), "manual") is None
+
+
+def submit(conn, key="beta.com", name="Beta"):
+    return db.submit_company(conn, key, name, f"https://{key}/")
+
+
+def test_company_from_the_website_is_researched_and_added_to_the_sheet_once(conn):
+    google = FakeGoogle(["Acme", "acme.com"])
+    assert submit(conn)[1] == "queued"
+    pipeline(google).run()
+    pipeline(google).run()
+    assert [(r["Company"], r["Website"], r["Status"], r["Verdict"]) for r in google.rows()] == [
+        ("Acme", "acme.com", "DONE", "STRONG"),
+        ("Beta", "https://beta.com/", "DONE", "STRONG"),
+    ]
+    assert count(conn, "assessments") == 2
+    assert submit(conn)[1] == "existing"
+
+
+def test_company_from_the_website_survives_a_broken_sheet(conn):
+    google = FakeGoogle(["Acme", "acme.com"])
+    pipeline(google).run()
+    submit(conn)
+    google.fail_writes = True
+    assert pipeline(google).run() == 1
+    assert count(conn, "assessments") == 2 and len(google.rows()) == 1
+    google.fail_writes = False
+    assert pipeline(google).run() == 0
+    assert google.rows()[1]["Verdict"] == "STRONG" and count(conn, "assessments") == 2
+
+
+def test_company_submitted_during_a_run_is_not_left_waiting(conn):
+    def collect(name, url, key):
+        if key == "acme.com":
+            submit(conn)
+        return make_signals()
+
+    google = FakeGoogle(["Acme", "acme.com"])
+    pipeline(google, collect).run()
+    assert [r["Status"] for r in google.rows()] == ["DONE", "DONE"]
+
+
+def test_website_submissions_are_limited_per_day(conn, monkeypatch):
+    monkeypatch.setattr(config, "DAILY_SUBMISSION_LIMIT", 2)
+    outcomes = [submit(conn, f"c{i}.com", f"C{i}")[1] for i in range(3)]
+    assert outcomes == ["queued", "queued", "limit"]
+    assert submit(conn, "c0.com", "C0")[1] == "waiting"  # asking again uses nothing up
+    assert count(conn, "companies") == 2

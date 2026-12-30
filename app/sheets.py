@@ -104,6 +104,22 @@ class Sheet:
         ]
         self._call("POST", "/values:batchUpdate", json={"valueInputOption": "RAW", "data": data})
 
+    def append(self, companies: list[tuple[str, str]]) -> None:
+        """Add rows below the table. INSERT_ROWS means a row someone is typing is never overwritten."""
+        company, website = self.columns["company"], self.columns["website"]
+        first, width = min(company, website), abs(company - website) + 1
+        rows = []
+        for name, url in companies:
+            row: list = [None] * width
+            row[company - first], row[website - first] = name, url
+            rows.append(row)
+        start = f"{self.tab}!{column_letter(first)}1"
+        self._call(
+            "POST",
+            f"/values/{quote(start)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",
+            json={"values": rows},
+        )
+
     def reconcile(self, expected_for) -> int:
         """Rewrite every agent cell that differs from the database.
 

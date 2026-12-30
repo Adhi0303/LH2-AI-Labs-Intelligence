@@ -196,3 +196,39 @@ def test_timing_depends_on_what_the_news_is_about(headline, rating):
     signals[2].text = headline
     timing = {"rating": 3, "reason": "r", "claims": [claim("S3", headline)]}
     assert evaluate(signals, timing=timing).dimensions["timing"]["rating"] == rating
+
+
+def test_one_publisher_counts_once_however_many_articles():
+    def confidence(*publishers):
+        signals = make_signals(without=("S3",))
+        quotes = ["Acme raises $20 million", "Acme opens a new office"]
+        for n, publisher in enumerate(publishers):
+            text = f"{quotes[n]} to expand"
+            signals.append(Signal("news", "ok", f"https://n/{n}", "headline", text,
+                                  datetime.now(UTC) - timedelta(days=400), publisher, ref=f"N{n}"))  # fmt: skip
+        claims = [claim(f"N{n}", quotes[n]) for n in range(len(publishers))]
+        return evaluate(signals, timing={"rating": 2, "reason": "r", "claims": claims}).confidence
+
+    assert confidence("a.com", "b.com") == confidence("a.com", "a.com") + 15
+
+
+def test_companys_own_github_is_not_an_independent_source():
+    signals = make_signals(without=("S3", "S4"))
+    signals.append(Signal("github", "ok", "https://github.com/acme", "organization",
+                          "Acme publishes 40 open repositories", ref="S4"))  # fmt: skip
+    timing = {"rating": 1, "reason": "r", "claims": [claim("S4", "Acme publishes 40 open repositories")]}
+    assert evaluate(signals, timing=timing).confidence <= 60
+
+
+def test_wrong_website_for_the_name_limits_confidence():
+    judged = [judge.evaluate(make_judgment(), make_signals(), company=n) for n in ("Company", "Zebra Motors")]
+    assert judged[0].confidence > 50 and judged[1].confidence == 50
+    assert judged[1].verdict == judge.POTENTIAL
+
+
+def test_confidence_is_never_total():
+    signals = make_signals()
+    signals.append(Signal("news", "ok", "https://n/2", "headline", "Acme signs data partnership with Sanofi",
+                          datetime.now(UTC), "other.example", ref="S5"))  # fmt: skip
+    timing = [claim("S3", "Acme raises $20 million"), claim("S5", "Acme signs data partnership")]
+    assert evaluate(signals, timing={"rating": 3, "reason": "r", "claims": timing}).confidence == 95

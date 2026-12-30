@@ -1,64 +1,83 @@
 {% extends "base.html" %}
+{% from "base.html" import pips, when with context %}
 {% block body %}
-<header>
+<header class="wrap top">
   <div>
-    <h1>Who could license data to LH2?</h1>
-    <p class="soft">Add a company to the Sheet. The agent researches it and explains whether it looks like a promising data partner.</p>
+    <h1>Data partner research</h1>
+    <p class="soft">Finds out whether a company holds data worth licensing for AI training, and whether it is allowed to license it.</p>
   </div>
   <div class="actions">
+    <button type="button" data-help>How to use this</button>
     <a class="button" href="{{ sheet_url() }}" target="_blank" rel="noopener">Open the Sheet</a>
-    <button id="run" type="button">Run now</button>
   </div>
 </header>
-<main>
-  <p id="status" class="small soft" role="status">
-  {% if run %}Last run ({{ run.trigger }}): {{ run.status }}, {{ (run.finished_at or run.requested_at).strftime('%d %b %Y %H:%M') }} UTC{% if run.error %}. {{ run.error }}{% endif %}
-  {% else %}No runs yet.{% endif %}</p>
-  <nav class="filters" aria-label="Filter by verdict">
-    <a href="/" {% if not selected %}aria-current="page"{% endif %}>All {{ total }}</a>
-    {% for name, count in totals.items() %}<a href="/?verdict={{ name|urlencode }}" {% if selected == name %}aria-current="page"{% endif %}>{{ name|capitalize }} {{ count }}</a>{% endfor %}
-  </nav>
-  {% for c in companies %}
-  <article class="company">
-    <div>
-      <h3><a href="/companies/{{ c.id }}">{{ c.name }}</a></h3>
-      <span class="small soft">{{ c.company_key }}{% if c.domain and c.domain != 'None' %} · {{ c.domain }}{% endif %}</span>
-      {% if c.verdict %}<p>{{ c.data_asset }}</p><p class="small"><b>Ask:</b> {{ c.details.follow_up_question }}</p>{% endif %}
-      {% if c.job_status == 'failed' %}<p class="small INSUFFICIENT">Research failed: {{ c.job_error }}</p>
-      {% elif c.job_status in ('pending', 'running', 'retry') %}<p class="small soft">{{ {'pending':'Waiting for research','running':'Researching now','retry':'Will retry on the next run'}[c.job_status] }}</p>{% endif %}
-    </div>
-    {% if c.verdict %}<div class="numbers">
-      <div class="verdict {{ c.verdict.split()[0] }}">{{ c.verdict|capitalize }}</div>
-      <div><b>{{ c.score }}</b><span class="soft"> / 12</span></div>
-      <div class="small soft">{{ c.confidence }}% confidence</div>
-      <div class="small soft">Ownership: {{ c.ownership|replace('_', ' ')|lower }}</div>
-    </div>{% endif %}
-  </article>
-  {% else %}<div class="panel">No companies here yet. Add one to the Sheet, then choose Run now.</div>{% endfor %}
+<section class="check" aria-labelledby="check-title"><div class="wrap">
+  <h2 id="check-title">Check a company</h2>
+  <form id="check">
+    <label>Company name<input name="company" required maxlength="120" autocomplete="off" placeholder="Tricog Health"></label>
+    <label>Website<input name="website" required maxlength="500" autocomplete="off" inputmode="url" placeholder="tricog.com"></label>
+    <button class="primary">Research company</button>
+  </form>
+  <p id="check-error" class="error" role="alert" hidden></p>
+  <div id="track" class="track" hidden>
+    <ol><li>Waiting for a worker</li><li>Researching</li><li>Verdict ready</li></ol>
+    <span id="track-note" class="soft" role="status"></span>
+    <a id="track-open" class="button" hidden>Open the verdict</a>
+  </div>
+</div></section>
+<main class="wrap">
+  <div class="tools">
+    <nav class="filters" aria-label="Filter by verdict">
+      <a href="/" {% if not selected %}aria-current="page"{% endif %}>All {{ total }}</a>
+      {% for key, label in verdicts.items() %}<a href="/?verdict={{ key|urlencode }}" {% if selected == key %}aria-current="page"{% endif %}>{{ label }} {{ totals[key] }}</a>
+      {% endfor %}
+    </nav>
+    <input class="search" type="search" placeholder="Search results" aria-label="Search results">
+  </div>
+  {% if companies %}
+  <table class="results">
+    <thead><tr>
+      <th><button type="button">Company</button></th><th><button type="button">Verdict</button></th>
+      <th><button type="button">Can they license the data?</button></th>
+      <th><button type="button">Score</button></th><th><button type="button">Confidence</button></th>
+    </tr></thead>
+    <tbody>
+    {% for c in companies %}
+    <tr>
+      <td class="name" data-sort="{{ c.name|lower }}"><a href="/companies/{{ c.id }}">{{ c.name }}</a>
+        {% if c.verdict %}<div class="small soft asset">{% if c.domain != 'None' %}{{ c.domain }}: {% endif %}{{ c.data_asset }}</div>{% endif %}
+        {% if c.job_status == 'failed' %}<div class="small INSUFFICIENT">Latest research failed: {{ c.job_error }}</div>
+        {% elif c.job_status in ('pending', 'running', 'retry') %}<div class="small soft">{{ {'pending': 'Waiting for a worker', 'running': 'Researching now', 'retry': 'Will be tried again on the next run'}[c.job_status] }}</div>{% endif %}</td>
+      {% if c.verdict %}
+      <td data-sort="{{ {'STRONG': 4, 'POTENTIAL': 3, 'LOW': 2}.get(c.verdict, 1) }}"><span class="verdict {{ c.verdict.split()[0] }}">{{ verdicts[c.verdict] }}</span></td>
+      {% set answer = license_answer(c) %}
+      <td data-label="Can they license it?" data-sort="{{ answer }}"><span{% if answer == 'Terms appear to allow it' %} class="allowed"{% endif %}>{{ answer }}</span></td>
+      <td class="figure" data-label="Score" data-sort="{{ c.score }}"><b>{{ c.score }}</b> of 12{{ pips(c.details) }}</td>
+      <td class="figure" data-label="Confidence" data-sort="{{ c.confidence }}"><b>{{ c.confidence }}%</b></td>
+      {% else %}<td data-sort="0"></td><td data-sort=""></td><td data-sort="0"></td><td data-sort="0"></td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p id="no-match" class="empty soft" hidden>No results match that search.</p>
+  {% else %}<p class="empty soft">No companies here yet. Enter one above to get the first verdict.</p>{% endif %}
+
+  <div class="tools">
+    <p id="run-status" class="soft" role="status">
+      {%- if run %}Last run {{ when(run.finished_at or run.requested_at) }}: {{ {'done': 'finished', 'expired': 'did not start'}.get(run.status, run.status) }}.{% if run.error %} {{ run.error[:1]|upper }}{{ run.error[1:] }}.{% endif %}
+      {%- else %}No runs yet.{% endif %}</p>
+    <button id="run" type="button" {% if run and run.status in ('queued', 'running') %}data-active="{{ run.id }}"{% endif %}>Run now for new Sheet rows</button>
+  </div>
+  <details class="system"><summary>System status</summary>
+    <dl class="stats">
+      <div><dt>Companies</dt><dd>{{ stats.companies }}</dd></div>
+      <div><dt>Research jobs</dt><dd>{{ stats.jobs_done }} finished, {{ stats.jobs_failed }} failed, {{ stats.jobs_deferred }} waiting to retry</dd></div>
+      <div><dt>Average research time</dt><dd>{% if stats.average_research_seconds %}{{ stats.average_research_seconds }} seconds{% else %}Not measured yet{% endif %}</dd></div>
+      <div><dt>Google Sheet</dt><dd>{{ stats.sheet.status|capitalize }}{% if stats.sheet.error %}: {{ stats.sheet.error }}{% endif %}</dd></div>
+      <div><dt>Last verdict</dt><dd>{% if stats.last_assessment_at %}{{ when(stats.last_assessment_at) }}{% else %}None yet{% endif %}</dd></div>
+      <div><dt>AI models used</dt><dd>{% for model, n in stats.models.items() %}<div>{{ model }}: {{ n }}</div>{% else %}None yet{% endfor %}</dd></div>
+      <div><dt>Sources read</dt><dd>{% for s in stats.sources %}<div>{{ {'github': 'GitHub'}.get(s.source_type, s.source_type|capitalize) }}: {{ s.read }} read, {{ s.not_read }} not available</div>{% else %}None yet{% endfor %}</dd></div>
+    </dl>
+  </details>
 </main>
-<script>
-const button = document.getElementById('run'), status = document.getElementById('status');
-async function watch(id) {
-  button.disabled = true;
-  try {
-    const run = await (await fetch('/api/runs/' + id)).json();
-    if (run.status === 'queued') status.textContent = 'Starting a worker on GitHub. This usually takes a minute or two.';
-    else if (run.status === 'running') {
-      const finished = run.jobs.filter(j => ['done', 'failed', 'retry'].includes(j.status)).length;
-      status.textContent = run.jobs.length ? `Researching: ${finished} of ${run.jobs.length} finished.` : 'Reading the Sheet.';
-    } else { location.reload(); return; }
-  } catch { status.textContent = 'Connection lost. Checking again.'; }
-  setTimeout(() => watch(id), 4000);
-}
-button.addEventListener('click', async () => {
-  button.disabled = true; status.textContent = 'Requesting a run.';
-  try {
-    const response = await fetch('/api/runs', {method: 'POST'}), body = await response.json();
-    if (response.ok) return watch(body.id);
-    status.textContent = body.detail;
-  } catch { status.textContent = 'Could not reach the server. Try again.'; }
-  button.disabled = false;
-});
-{% if run and run.status in ('queued', 'running') %}watch({{ run.id|string|tojson }});{% endif %}
-</script>
 {% endblock %}

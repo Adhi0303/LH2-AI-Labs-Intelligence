@@ -47,7 +47,8 @@ def make_signals(**overrides):
             "headline",
             "Acme raises $20 million to expand",
             recent,
-            "S3",
+            publisher="news.example",
+            ref="S3",
         ),
         Signal("github", "not_found", "", "organization", "no link", ref="S4"),
     ]

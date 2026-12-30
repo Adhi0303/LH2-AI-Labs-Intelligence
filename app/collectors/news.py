@@ -15,6 +15,19 @@ FEED = "https://news.google.com/rss/search"
 MAX_ITEMS = 8
 # Many company names are ordinary words ("Postman"), so ask for business news.
 CONTEXT = "(startup OR funding OR CEO OR AI OR software OR platform OR partnership OR acquires OR launches)"
+FILLER = set("a an and as at by for from in into is its new of on or the to with after over why how".split())
+
+
+def _words(title: str, name: str) -> set[str]:
+    """The words that carry the story: no publisher suffix, company name or filler."""
+    story = re.sub(re.escape(name), " ", title.rsplit(" - ", 1)[0], flags=re.I)
+    return set(re.findall(r"\w+", story.lower())) - FILLER
+
+
+def _same_story(a: set[str], b: set[str]) -> bool:
+    """Syndicated copies are reworded, so compare shared words instead of exact titles."""
+    smaller = min(len(a), len(b))
+    return a == b or (smaller >= 3 and len(a & b) / smaller >= 0.6)
 
 
 def parse(xml: str, name: str, own_domain: str) -> list[Signal]:
@@ -22,13 +35,12 @@ def parse(xml: str, name: str, own_domain: str) -> list[Signal]:
     if "<!DOCTYPE" in xml or "<!ENTITY" in xml:
         raise ValueError("unexpected DTD in news feed")
     mentions = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.I)
-    items, seen = [], set()
+    items = []
     for item in ElementTree.fromstring(xml).iter("item"):
         title, source = (item.findtext("title") or "").strip(), item.find("source")
-        publisher = registrable_domain(
-            urlsplit(source.get("url", "") if source is not None else "").hostname or ""
-        )
-        if not mentions.search(title) or title.lower() in seen or publisher == own_domain:
+        address = source.get("url", "") if source is not None else ""
+        publisher = registrable_domain(urlsplit(address).hostname or "") or title.rsplit(" - ", 1)[-1].lower()
+        if not mentions.search(title) or publisher == own_domain:
             continue
         try:
             published = parsedate_to_datetime(item.findtext("pubDate") or "")
@@ -36,9 +48,15 @@ def parse(xml: str, name: str, own_domain: str) -> list[Signal]:
             continue
         if published.tzinfo is None:
             published = published.replace(tzinfo=UTC)
-        seen.add(title.lower())
-        items.append(Signal("news", "ok", item.findtext("link") or "", "headline", title, published))
-    return sorted(items, key=lambda s: s.published_at, reverse=True)[:MAX_ITEMS]
+        link = item.findtext("link") or ""
+        items.append(Signal("news", "ok", link, "headline", title, published, publisher))
+    kept, stories = [], []
+    for signal in sorted(items, key=lambda s: s.published_at, reverse=True):
+        words = _words(signal.text, name)
+        if not any(_same_story(words, seen) for seen in stories):
+            stories.append(words)
+            kept.append(signal)
+    return kept[:MAX_ITEMS]
 
 
 def collect(name: str, own_domain: str) -> list[Signal]:

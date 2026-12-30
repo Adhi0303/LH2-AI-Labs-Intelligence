@@ -6,12 +6,16 @@ from uuid import UUID
 import requests
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
 
 from app import config, db
+from app.urls import InvalidURL, company_key, is_public_host, normalize_url
 
 log = logging.getLogger("web")
 app = FastAPI(title="LH2 Company Intelligence Agent", version="1.0")
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["sheet_url"] = lambda: (
     f"https://docs.google.com/spreadsheets/d/{config.get('SHEET_ID')}/edit"
@@ -19,7 +23,35 @@ templates.env.globals["sheet_url"] = lambda: (
 templates.env.globals["repo_url"] = f"https://github.com/{config.GITHUB_REPO}"
 templates.env.tests["web_url"] = lambda value: str(value).startswith(("https://", "http://"))
 
-VERDICTS = ["STRONG", "POTENTIAL", "LOW", "INSUFFICIENT EVIDENCE"]
+VERDICTS = {
+    "STRONG": "Strong",
+    "POTENTIAL": "Potential",
+    "LOW": "Low",
+    "INSUFFICIENT EVIDENCE": "Not enough evidence",
+}
+DIMENSIONS = {
+    "domain_alignment": "Match with LH2",
+    "private_data": "Private data",
+    "uniqueness_scale": "Uniqueness and scale",
+    "timing": "Timing",
+}
+
+
+def license_answer(company: dict) -> str:
+    """A short answer to the question that decides most verdicts: may they license the data?"""
+    if (company.get("details") or {}).get("licensing_claim"):
+        return "Terms appear to allow it"
+    return {
+        "COMPANY_OWNED": "Company says it owns it",
+        "CUSTOMER_OWNED": "Customers own it",
+        "MIXED": "Shared, no right to license found",
+        "UNKNOWN": "Not stated",
+    }.get(company.get("ownership"), "")
+
+
+templates.env.globals.update(verdicts=VERDICTS, dimensions=DIMENSIONS, license_answer=license_answer)
+templates.env.globals["submission_limit"] = config.DAILY_SUBMISSION_LIMIT
+
 _ready = False
 
 
@@ -80,27 +112,73 @@ def health():
     return {"status": "ok"}
 
 
+def start_worker(conn, cooldown: bool = True) -> tuple[dict, str]:
+    """Create a run and ask GitHub to start it. Raises RuntimeError if GitHub refuses."""
+    run, outcome = db.request_run(conn, cooldown)
+    if outcome == "created":
+        try:
+            dispatch_workflow(str(run["id"]))
+        except Exception as exc:
+            log.error("dispatch failed: %s", exc)
+            db.finish_run(conn, run["id"], "failed", error=f"could not start the worker: {exc}"[:300])
+            raise RuntimeError("GitHub did not start the worker") from exc
+    return run, outcome
+
+
 @app.post("/api/runs", status_code=202)
 def start_run():
     """Start a run. If one is already active, returns that one instead."""
     with connection() as conn:
-        run, outcome = db.request_run(conn)
+        try:
+            run, outcome = start_worker(conn)
+        except RuntimeError as exc:
+            raise HTTPException(502, "GitHub did not start the worker. The schedule will still run.") from exc
         if outcome == "cooldown":
             raise HTTPException(
                 429,
-                "A run was just requested. Please wait a minute.",
+                "A run just finished. Please wait a minute before starting another.",
                 {"Retry-After": str(config.RUN_COOLDOWN_SECONDS)},
             )
-        if outcome == "created":
-            try:
-                dispatch_workflow(str(run["id"]))
-            except Exception as exc:
-                log.error("dispatch failed: %s", exc)
-                db.finish_run(conn, run["id"], "failed", error=f"could not start the worker: {exc}"[:300])
-                raise HTTPException(
-                    502, "GitHub did not start the worker. The schedule will still run."
-                ) from exc
         return {"id": run["id"], "status": run["status"], "already_active": outcome == "active"}
+
+
+class Submission(BaseModel):
+    company: str = Field(max_length=120)
+    website: str = Field(max_length=500)
+
+
+@app.post("/api/companies", status_code=202)
+def submit_company(submission: Submission):
+    """Add a company from the website. The worker researches it and adds it to the Sheet."""
+    name = " ".join(submission.company.split())
+    if not name:
+        raise HTTPException(422, "Enter the company's name.")
+    try:
+        url = normalize_url(submission.website)
+    except InvalidURL as exc:
+        raise HTTPException(422, f"Check the website address: {exc}.") from exc
+    if not is_public_host(url.split("/")[2]):
+        raise HTTPException(422, "That website could not be found. Check the address for typing mistakes.")
+    with connection() as conn:
+        company, outcome = db.submit_company(conn, company_key(url), name, url)
+        if outcome == "limit":
+            raise HTTPException(
+                429, "Today's limit for new companies is used up. Add the company to the Sheet instead."
+            )
+        started = True
+        if outcome != "existing":
+            try:
+                start_worker(conn, cooldown=outcome == "waiting")  # asking again cannot start endless runs
+            except RuntimeError:
+                started = False  # the company is saved, so the scheduled run will still pick it up
+    return {"id": company["id"], "company": company["name"], "outcome": outcome, "worker_started": started}
+
+
+@app.get("/api/stats")
+def read_stats():
+    """Totals, timings, models, sources and Sheet status."""
+    with connection() as conn:
+        return db.stats(conn)
 
 
 @app.get("/api/runs/{run_id}")
@@ -138,14 +216,17 @@ def read_company(company_id: UUID):
 def home(request: Request, verdict: str | None = None):
     with connection() as conn:
         db.expire_stale_runs(conn)
-        companies, run = db.list_companies(conn), db.latest_run(conn)
+        companies, run, stats = db.list_companies(conn), db.latest_run(conn), db.stats(conn)
     totals = {v: sum(c["verdict"] == v for c in companies) for v in VERDICTS}
-    shown = [c for c in companies if not verdict or c["verdict"] == verdict]
-    return templates.TemplateResponse(
-        request,
-        "home.html",
-        {"companies": shown, "total": len(companies), "totals": totals, "run": run, "selected": verdict},
-    )
+    context = {
+        "companies": [c for c in companies if not verdict or c["verdict"] == verdict],
+        "total": len(companies),
+        "totals": totals,
+        "run": run,
+        "stats": stats,
+        "selected": verdict,
+    }
+    return templates.TemplateResponse(request, "home.html", context)
 
 
 @app.get("/companies/{company_id}", response_class=HTMLResponse)

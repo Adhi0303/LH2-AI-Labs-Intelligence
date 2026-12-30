@@ -5,9 +5,8 @@ Anyone with the Sheet link can type a URL, so every URL is untrusted input.
 
 import ipaddress
 import socket
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
-import requests
 import tldextract
 
 # Uses the suffix list bundled with the package, so identity never depends on the network.
@@ -51,26 +50,19 @@ def company_key(url: str) -> str:
     return registrable_domain(urlsplit(url).hostname or "")
 
 
-def is_public_host(host: str) -> bool:
-    """True only if every address the host resolves to is on the public internet."""
+def public_addresses(host: str) -> list[str]:
+    """The host's addresses, or nothing at all if any of them is private, local or reserved."""
     try:
-        infos = socket.getaddrinfo(host, None)
-    except (socket.gaierror, UnicodeError):
-        return False
-    return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
+        found = {info[4][0].split("%")[0] for info in socket.getaddrinfo(host, None)}
+        addresses = [ipaddress.ip_address(a) for a in found]
+    except (OSError, UnicodeError, ValueError):
+        return []
+    for address in addresses:
+        actual = getattr(address, "ipv4_mapped", None) or address
+        if not actual.is_global or actual.is_multicast:
+            return []
+    return sorted((str(a) for a in addresses), key=lambda a: ":" in a)  # IPv4 first
 
 
-def safe_get(url: str, timeout: int = 15, max_redirects: int = 5, **kwargs) -> requests.Response:
-    """requests.get that re-checks the destination on every redirect."""
-    for _ in range(max_redirects + 1):
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not is_public_host(parts.hostname or ""):
-            raise InvalidURL("address is not reachable on the public internet")
-        headers = {"User-Agent": USER_AGENT, **kwargs.get("headers", {})}
-        response = requests.get(
-            url, timeout=timeout, allow_redirects=False, headers=headers, params=kwargs.get("params")
-        )
-        if not response.is_redirect:
-            return response
-        url, kwargs["params"] = urljoin(response.url, response.headers["location"]), None
-    raise InvalidURL("too many redirects")
+def is_public_host(host: str) -> bool:
+    return bool(public_addresses(host))
