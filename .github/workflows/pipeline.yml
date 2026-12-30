@@ -37,11 +37,14 @@ jobs:
           else
             echo "ready=yes" >> "$GITHUB_OUTPUT"
           fi
-      - name: Pull worker image
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready
+      - name: Get worker image
         if: steps.config.outputs.ready
         run: |
           echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker pull -q "$IMAGE"
+          # Use the image CI published. Build it here if that is missing, so a run never depends on CI.
+          docker pull -q "$IMAGE" || docker build -q --target worker -t "$IMAGE" .
       - name: Run pipeline
         if: steps.config.outputs.ready
         run: |

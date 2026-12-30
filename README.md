@@ -2,7 +2,7 @@
 
 Add a company to a Google Sheet. The agent researches it using public sources, judges whether it could license data to LH2 AI Labs, and writes the verdict and its evidence back to the Sheet.
 
-- **Live app:** _added after deployment_
+- **Live app:** https://lh2-company-intelligence.onrender.com (may take about a minute to wake up)
 - **Google Sheet:** https://docs.google.com/spreadsheets/d/1jEJxqwpw6FC88KzvHkUIBwoIc0sd_WxFsotTs4bar-E/edit
 
 ## What "fit" means
