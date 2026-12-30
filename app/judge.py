@@ -1,0 +1,172 @@
+"""Turns LLM ratings into a verdict. Pure functions: no network, no database, no LLM.
+
+The LLM proposes ratings and quotes. This module checks the quotes against stored text and
+applies the rules, so a persuasive answer (or an injected instruction) cannot buy a verdict.
+"""
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from app.models import Claim, Judgment, Signal
+
+STRONG, POTENTIAL = "STRONG", "POTENTIAL"
+LOW, INSUFFICIENT = "LOW", "INSUFFICIENT EVIDENCE"
+DIMENSIONS = ("domain_alignment", "private_data", "uniqueness_scale", "timing")
+
+
+# A quote offered as proof of ownership or licensing must actually talk about it.
+OWNERSHIP_TERMS = re.compile(
+    r"\bown(s|ed|er|ers|ership)?\b|\brights?\b|\btitle\b|propert(y|ies)|belongs?|licen[sc]|"
+    r"data (controller|processor|fiduciary)|on behalf of|proprietary (data|dataset)",
+    re.I,
+)
+LICENSING_TERMS = re.compile(
+    r"licen[sc]|aggregat|de-?identif|anonymi[sz]|train|commerciali[sz]|\bown(s|ed)?\b", re.I
+)
+
+
+@dataclass
+class Result:
+    verdict: str
+    score: int
+    confidence: int
+    ownership: str
+    dimensions: dict = field(default_factory=dict)
+    claims: list = field(default_factory=list)
+    ownership_claim: dict | None = None
+    licensing_claim: dict | None = None
+    rejected_quotes: int = 0
+    notes: list = field(default_factory=list)
+
+
+def normalize(text: str) -> str:
+    """Lowercase words only, so line breaks and punctuation style do not matter but every word does."""
+    return re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", text).lower()).strip()
+
+
+def quote_exists(quote: str, text: str) -> bool:
+    cleaned = normalize(quote)
+    return len(cleaned) >= 10 and f" {cleaned} " in f" {normalize(text)} "
+
+
+def _recent(signal: Signal, now: datetime) -> bool:
+    return bool(signal.published_at) and now - timedelta(days=365) <= signal.published_at <= now + timedelta(
+        days=1
+    )
+
+
+def evaluate(judgment: Judgment, signals: list[Signal], now: datetime | None = None) -> Result:
+    now = now or datetime.now(UTC)
+    readable = {s.ref: s for s in signals if s.status == "ok"}
+    notes: list[str] = []
+    rejected = 0
+
+    def verify(claim: Claim | None) -> dict | None:
+        nonlocal rejected
+        if claim is None:
+            return None
+        signal = readable.get(claim.signal_id)
+        if signal is None or not quote_exists(claim.quote, signal.text):
+            rejected += 1
+            return None
+        return {
+            **claim.model_dump(),
+            "url": signal.url,
+            "source_type": signal.source_type,
+            "published_at": signal.published_at.date().isoformat() if signal.published_at else None,
+        }
+
+    # 1. Keep only claims whose quote really appears in the source.
+    dimensions, claims = {}, []
+    for name in DIMENSIONS:
+        proposed = getattr(judgment, name)
+        verified = [c for c in map(verify, proposed.claims) if c]
+        rating = proposed.rating
+        if rating > 1 and not verified:
+            rating = 1
+            notes.append(f"{name}: capped at 1, no verified quote")
+        if (
+            name == "timing"
+            and rating > 1
+            and not any(_recent(readable[c["signal_id"]], now) for c in verified)
+        ):
+            rating = 1
+            notes.append("timing: capped at 1, no evidence dated within 12 months")
+        if (
+            name == "uniqueness_scale"
+            and rating == 3
+            and not any(re.search(r"\d", c["quote"]) for c in verified)
+        ):
+            rating = 2
+            notes.append("uniqueness_scale: capped at 2, no stated scale")
+        dimensions[name] = {"rating": rating, "proposed": proposed.rating, "reason": proposed.reason}
+        claims += [{**c, "dimension": name} for c in verified]
+
+    # 2. Ownership and licensing rights each need a quote from the company's own site that states them.
+    def proves(claim: dict | None, wording: re.Pattern) -> bool:
+        return bool(claim and claim["source_type"] == "website" and wording.search(claim["quote"]))
+
+    proposed_ownership = ownership = judgment.ownership.classification
+    ownership_claim = verify(judgment.ownership.claim) if ownership != "UNKNOWN" else None
+    if ownership != "UNKNOWN" and not proves(ownership_claim, OWNERSHIP_TERMS):
+        ownership, ownership_claim = "UNKNOWN", None
+    rights = verify(judgment.ownership.licensing_rights_claim)
+    if not proves(rights, LICENSING_TERMS):
+        rights = None
+    if rights and ownership != "COMPANY_OWNED":
+        ownership = "MIXED"  # others may own the raw data, but the company holds quoted rights over it
+    if ownership == "UNKNOWN" and proposed_ownership != "UNKNOWN":
+        notes.append(f"ownership: {proposed_ownership} changed to UNKNOWN, no quote that states it")
+
+    # 3. Confidence measures evidence, not how good the company looks.
+    everything = claims + [c for c in (ownership_claim, rights) if c]
+    quotes = {(c["signal_id"], normalize(c["quote"])) for c in everything}
+    pages = sum(s.source_type == "website" for s in readable.values())
+    independent = {c["source_type"] for c in everything} - {"website"}
+    conflicts = [c for c in judgment.conflicts if len({i for i in c.signal_ids if i in readable}) >= 2]
+
+    confidence = 30 if pages >= 2 else 15 if pages == 1 else 0
+    confidence += min(30, 15 * len(independent))
+    confidence += min(20, 4 * len(quotes))
+    confidence += 10 if any(_recent(readable[c["signal_id"]], now) for c in everything) else 0
+    confidence += 10 if ownership_claim or rights else 0
+    confidence -= 15 if conflicts else 0
+    confidence -= min(15, 5 * rejected)
+    if ownership == "UNKNOWN":
+        confidence = min(confidence, 70)
+    if not independent:
+        confidence = min(confidence, 60)
+    confidence = max(0, min(100, confidence))
+
+    # 4. Verdict: first matching rule wins.
+    score = sum(d["rating"] for d in dimensions.values())
+    alignment, private = dimensions["domain_alignment"]["rating"], dimensions["private_data"]["rating"]
+    may_license = ownership == "COMPANY_OWNED" or (ownership == "MIXED" and rights is not None)
+    if judgment.identity_match == "no":
+        verdict = INSUFFICIENT
+        notes.append("the website does not appear to belong to this company")
+    elif confidence < 30 or (pages == 0 and len(independent) < 2):
+        verdict = INSUFFICIENT
+    elif alignment == 0 or private == 0 or score < 6:
+        verdict = LOW
+    elif score >= 9 and alignment >= 2 and private >= 2 and confidence >= 60 and may_license:
+        verdict = STRONG
+    else:
+        verdict = POTENTIAL
+        if score >= 9 and not may_license:
+            notes.append("not STRONG: no evidence that the company may license this data")
+
+    return Result(
+        verdict=verdict,
+        score=score,
+        confidence=confidence,
+        ownership=ownership,
+        dimensions=dimensions,
+        claims=claims,
+        ownership_claim=ownership_claim,
+        licensing_claim=rights,
+        rejected_quotes=rejected,
+        notes=notes,
+    )

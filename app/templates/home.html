@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block body %}
+<header>
+  <div>
+    <h1>Who could license data to LH2?</h1>
+    <p class="soft">Add a company to the Sheet. The agent researches it and explains whether it looks like a promising data partner.</p>
+  </div>
+  <div class="actions">
+    <a class="button" href="{{ sheet_url() }}" target="_blank" rel="noopener">Open the Sheet</a>
+    <button id="run" type="button">Run now</button>
+  </div>
+</header>
+<main>
+  <p id="status" class="small soft" role="status">
+  {% if run %}Last run ({{ run.trigger }}): {{ run.status }}, {{ (run.finished_at or run.requested_at).strftime('%d %b %Y %H:%M') }} UTC{% if run.error %}. {{ run.error }}{% endif %}
+  {% else %}No runs yet.{% endif %}</p>
+  <nav class="filters" aria-label="Filter by verdict">
+    <a href="/" {% if not selected %}aria-current="page"{% endif %}>All {{ total }}</a>
+    {% for name, count in totals.items() %}<a href="/?verdict={{ name|urlencode }}" {% if selected == name %}aria-current="page"{% endif %}>{{ name|capitalize }} {{ count }}</a>{% endfor %}
+  </nav>
+  {% for c in companies %}
+  <article class="company">
+    <div>
+      <h3><a href="/companies/{{ c.id }}">{{ c.name }}</a></h3>
+      <span class="small soft">{{ c.company_key }}{% if c.domain and c.domain != 'None' %} · {{ c.domain }}{% endif %}</span>
+      {% if c.verdict %}<p>{{ c.data_asset }}</p><p class="small"><b>Ask:</b> {{ c.details.follow_up_question }}</p>{% endif %}
+      {% if c.job_status == 'failed' %}<p class="small INSUFFICIENT">Research failed: {{ c.job_error }}</p>
+      {% elif c.job_status in ('pending', 'running', 'retry') %}<p class="small soft">{{ {'pending':'Waiting for research','running':'Researching now','retry':'Will retry on the next run'}[c.job_status] }}</p>{% endif %}
+    </div>
+    {% if c.verdict %}<div class="numbers">
+      <div class="verdict {{ c.verdict.split()[0] }}">{{ c.verdict|capitalize }}</div>
+      <div><b>{{ c.score }}</b><span class="soft"> / 12</span></div>
+      <div class="small soft">{{ c.confidence }}% confidence</div>
+      <div class="small soft">Ownership: {{ c.ownership|replace('_', ' ')|lower }}</div>
+    </div>{% endif %}
+  </article>
+  {% else %}<div class="panel">No companies here yet. Add one to the Sheet, then choose Run now.</div>{% endfor %}
+</main>
+<script>
+const button = document.getElementById('run'), status = document.getElementById('status');
+async function watch(id) {
+  button.disabled = true;
+  try {
+    const run = await (await fetch('/api/runs/' + id)).json();
+    if (run.status === 'queued') status.textContent = 'Starting a worker on GitHub. This usually takes a minute or two.';
+    else if (run.status === 'running') {
+      const finished = run.jobs.filter(j => ['done', 'failed', 'retry'].includes(j.status)).length;
+      status.textContent = run.jobs.length ? `Researching: ${finished} of ${run.jobs.length} finished.` : 'Reading the Sheet.';
+    } else { location.reload(); return; }
+  } catch { status.textContent = 'Connection lost. Checking again.'; }
+  setTimeout(() => watch(id), 4000);
+}
+button.addEventListener('click', async () => {
+  button.disabled = true; status.textContent = 'Requesting a run.';
+  try {
+    const response = await fetch('/api/runs', {method: 'POST'}), body = await response.json();
+    if (response.ok) return watch(body.id);
+    status.textContent = body.detail;
+  } catch { status.textContent = 'Could not reach the server. Try again.'; }
+  button.disabled = false;
+});
+{% if run and run.status in ('queued', 'running') %}watch({{ run.id|string|tojson }});{% endif %}
+</script>
+{% endblock %}

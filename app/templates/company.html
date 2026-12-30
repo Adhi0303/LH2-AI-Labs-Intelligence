@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ c.name }}{% endblock %}
+{% macro source(url, label) %}{% if url is web_url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }}{% endif %}{% endmacro %}
+{% block body %}
+<header><div>
+  <p class="small"><a href="/">All companies</a></p>
+  <h1>{{ c.name }}</h1>
+  <p class="small soft">{{ source(c.website, c.company_key) }}{% if c.assessed_at %} · assessed {{ c.assessed_at.strftime('%d %b %Y %H:%M') }} UTC{% if c.model %} with {{ c.model }}{% endif %}{% endif %}</p>
+</div></header>
+<main>
+{% if not c.verdict %}<div class="panel">No assessment yet. Status: {{ c.job_status or 'waiting' }}{% if c.job_error %}. {{ c.job_error }}{% endif %}</div>
+{% else %}
+  <div class="panel">
+    <p><b class="{{ c.verdict.split()[0] }}">{{ c.verdict|capitalize }}</b> · {{ c.score }} / 12 · {{ c.confidence }}% confidence</p>
+    <p>{{ d.reasoning }}</p>
+    <p><b>Ask them:</b> {{ d.follow_up_question }}</p>
+  </div>
+  <h2>Assessment</h2>
+  <div class="panel scroll"><table>
+    <tr><th>Data asset</th><td>{{ c.data_asset }}</td></tr>
+    <tr><th>LH2 domain</th><td>{{ c.domain }}</td></tr>
+    <tr><th>Ownership</th><td>{{ c.ownership|replace('_', ' ')|capitalize }}. {% if c.ownership == 'UNKNOWN' %}No source states who owns the data, so any comment about ownership here is an inference.{% else %}{{ d.ownership_reason }}{% endif %}</td></tr>
+    <tr><th>Biggest risk</th><td>{{ d.biggest_risk }}</td></tr>
+    <tr><th>Unknowns</th><td>{% for u in d.unknowns %}<div>{{ u }}</div>{% endfor %}</td></tr>
+    {% for name, dim in d.dimensions.items() %}<tr><th>{{ name|replace('_', ' ')|capitalize }}</th><td><b>{{ dim.rating }} / 3</b> {{ dim.reason }}</td></tr>{% endfor %}
+    {% for x in d.conflicts %}<tr><th>Conflict</th><td>{{ x.description }} ({{ x.signal_ids|join(', ') }})</td></tr>{% endfor %}
+    {% for note in d.notes %}<tr><th>Rule applied</th><td>{{ note }}</td></tr>{% endfor %}
+  </table></div>
+  <h2>Evidence</h2>
+  <div class="panel scroll"><table>
+    {% for e in [d.licensing_claim, d.ownership_claim]|select|list + d.claims %}
+    <tr><th>{{ e.type|capitalize }}</th><td>{{ e.statement }}<blockquote>{{ e.quote }}</blockquote>
+      <span class="small soft">{{ source(e.url, e.source_type|capitalize + ' ' + e.signal_id) }}{% if e.published_at %}, {{ e.published_at }}{% endif %}</span></td></tr>
+    {% else %}<tr><td>No verified evidence.</td></tr>{% endfor %}
+  </table></div>
+  {% if d.rejected_quotes %}<p class="small soft">{{ d.rejected_quotes }} proposed quote(s) were dropped because they did not match the source.</p>{% endif %}
+  <h2>Sources checked</h2>
+  <div class="panel scroll"><table>
+    {% for s in c.signals %}<tr><th>{{ s.ref }} {{ s.source_type }}</th><td>{{ source(s.url, s.kind or s.source_type) }}: {{ s.status|replace('_', ' ') }}{% if s.status != 'ok' %}. {{ s.text }}{% endif %}</td></tr>{% endfor %}
+  </table></div>
+{% endif %}
+</main>
+{% endblock %}
