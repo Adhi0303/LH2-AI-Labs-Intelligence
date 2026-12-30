@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces older runs, so an old build can never overwrite the latest worker image.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
