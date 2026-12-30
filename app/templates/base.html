@@ -1,4 +1,4 @@
-{% macro pips(details) %}<span class="pips" aria-hidden="true">{% for key in dimensions %}{% set r = (details.dimensions or {}).get(key, {}).rating or 0 %}<span>{% for n in range(3) %}<i{% if n < r %} class="on"{% endif %}></i>{% endfor %}</span>{% endfor %}</span>{% endmacro %}
+{% macro bar(value, total) %}<span class="bar" aria-hidden="true"><i style="width: {{ (100 * value / total)|round|int }}%"></i></span>{% endmacro %}
 {% macro when(moment) %}<time datetime="{{ moment.isoformat() }}">{{ moment.strftime('%d %b %Y, %H:%M') }} UTC</time>{% endmacro %}
 <!doctype html>
 <html lang="en">
@@ -38,7 +38,7 @@
     <dt class="INSUFFICIENT">Not enough evidence</dt><dd>Too little could be read to judge fairly. This is not a rejection.</dd>
   </dl>
   <h3>Score and confidence</h3>
-  <p><b>Score</b> says how promising the company looks: four ratings from 0 to 3, for a total of 12. The four small groups of bars show them in order: match with LH2, private data, uniqueness and scale, timing. <b>Confidence</b> says how much evidence supports that. A high score with low confidence means "check before you act".</p>
+  <p><b>Score</b> says how promising the company looks: four ratings from 0 to 3, for a total of 12. The ratings are match with LH2, private data, uniqueness and scale, and timing. <b>Confidence</b> says how much evidence supports that. A high score with low confidence means "check before you act".</p>
   <h3>Before you rely on a verdict</h3>
   <p>Open the company and read the highlighted text. It is quoted from the source, with a link. Verdicts are research leads, not legal advice.</p>
 </div></dialog>

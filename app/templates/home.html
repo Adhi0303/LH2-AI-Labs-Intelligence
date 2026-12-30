@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "base.html" import pips, when with context %}
+{% from "base.html" import bar, when with context %}
 {% block body %}
 <header class="wrap top">
   <div>
@@ -52,7 +52,7 @@
       <td data-sort="{{ {'STRONG': 4, 'POTENTIAL': 3, 'LOW': 2}.get(c.verdict, 1) }}"><span class="verdict {{ c.verdict.split()[0] }}">{{ verdicts[c.verdict] }}</span></td>
       {% set answer = license_answer(c) %}
       <td data-label="Can they license it?" data-sort="{{ answer }}"><span{% if answer == 'Terms appear to allow it' %} class="allowed"{% endif %}>{{ answer }}</span></td>
-      <td class="figure" data-label="Score" data-sort="{{ c.score }}"><b>{{ c.score }}</b> of 12{{ pips(c.details) }}</td>
+      <td class="figure" data-label="Score" data-sort="{{ c.score }}"><b>{{ c.score }}</b> of 12{{ bar(c.score, 12) }}</td>
       <td class="figure" data-label="Confidence" data-sort="{{ c.confidence }}"><b>{{ c.confidence }}%</b></td>
       {% else %}<td data-sort="0"></td><td data-sort=""></td><td data-sort="0"></td><td data-sort="0"></td>{% endif %}
     </tr>

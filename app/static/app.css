@@ -82,11 +82,8 @@ tbody tr:hover { background: var(--wash); }
 .allowed { background: var(--marker); padding: 1px 5px; }
 .figure { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .figure b { font-size: 17px; }
-/* Four groups of three: one group for each rating, so the shape of a score is visible */
-.pips { display: flex; gap: 6px; margin-top: 5px; }
-.pips span { display: flex; gap: 2px; }
-.pips i { width: 7px; height: 12px; background: #dfe5ee; }
-.pips i.on { background: var(--ink); }
+.bar { display: block; width: 96px; height: 4px; margin-top: 8px; border-radius: 2px; background: #e3e8f0; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 2px; background: var(--ink); }
 .empty { padding: 36px 0; }
 
 /* System status */
@@ -98,6 +95,9 @@ footer { border-top: 1px solid var(--line); margin-top: 32px; padding: 20px 0 44
 
 /* Company page */
 .back { padding-top: 24px; }
+.back a { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 600; text-decoration: none; }
+.back svg { width: 32px; height: 32px; padding: 7px; border: 1px solid var(--line); border-radius: 6px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.back a:hover svg { border-color: var(--ink); }
 .lead { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 20px 56px; padding: 16px 0 32px; }
 .lead .reason { font-size: 18px; margin-top: 14px; max-width: 64ch; }
 .ask { margin-top: 20px; padding-left: 16px; border-left: 4px solid var(--action); max-width: 64ch; }
@@ -115,7 +115,6 @@ mark { background: var(--marker); color: inherit; box-decoration-break: clone; -
 figcaption { margin-top: 8px; font-size: 14px; color: var(--soft); }
 .section { padding-top: 34px; }
 .dimension { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 4px 40px; padding: 18px 0; border-bottom: 1px solid var(--line); }
-.dimension .pips { margin-top: 8px; }
 .dimension > div > p { max-width: 68ch; }
 .quote { margin-top: 14px; max-width: 70ch; }
 .quote blockquote { font: 17px/1.55 var(--source); }
