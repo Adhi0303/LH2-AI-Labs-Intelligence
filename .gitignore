@@ -1,0 +1,25 @@
+# Secrets
+.env
+.env.*
+!.env.example
+service-account*.json
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local planning notes
+docs/DESIGN.md
+COMPANY_INTELLIGENCE_CONTEXT.md
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
