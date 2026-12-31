@@ -140,7 +140,7 @@ dialog::backdrop { background: rgb(22 35 59 / .45); }
 
 @media (max-width: 820px) {
   .check form, .lead, .dimension { grid-template-columns: 1fr; }
-  .wrap { padding: 0 18px; }
+  .wrap { padding-inline: 18px; }
   h1 { font-size: 28px; }
   .search { width: 100%; }
   /* The table becomes a list, so nothing needs sideways scrolling */
