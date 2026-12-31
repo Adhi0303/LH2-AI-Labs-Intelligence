@@ -91,6 +91,7 @@ def summary(company: dict) -> dict:
         "id": company["id"],
         "company": company["name"],
         "website": company["website"],
+        "saved": company["saved"],
         "status": company["job_status"],
         "error": company["job_error"],
         "verdict": company["verdict"],
@@ -149,7 +150,7 @@ class Submission(BaseModel):
 
 @app.post("/api/companies", status_code=202)
 def submit_company(submission: Submission):
-    """Add a company from the website. The worker researches it and adds it to the Sheet."""
+    """Add a company from the website. The worker researches it. Save it to keep it."""
     name = " ".join(submission.company.split())
     if not name:
         raise HTTPException(422, "Enter the company's name.")
@@ -170,8 +171,22 @@ def submit_company(submission: Submission):
             try:
                 start_worker(conn, cooldown=outcome == "waiting")  # asking again cannot start endless runs
             except RuntimeError:
-                started = False  # the company is saved, so the scheduled run will still pick it up
+                started = False  # the job is stored, so the scheduled run will still pick it up
     return {"id": company["id"], "company": company["name"], "outcome": outcome, "worker_started": started}
+
+
+@app.post("/api/companies/{company_id}/save", status_code=202)
+def save_company(company_id: UUID):
+    """Add a searched company to the list, and start a worker to add it to the Sheet."""
+    with connection() as conn:
+        if not db.get_company(conn, str(company_id)):
+            raise HTTPException(404, "Company not found")
+        if db.save_company(conn, str(company_id)):
+            try:
+                start_worker(conn, cooldown=False)
+            except RuntimeError:
+                pass  # it is saved, and the next scheduled run adds it to the Sheet
+    return {"id": company_id, "saved": True}
 
 
 @app.get("/api/stats")
@@ -194,7 +209,7 @@ def read_run(run_id: UUID):
 @app.get("/api/companies")
 def read_companies(verdict: str | None = None, domain: str | None = None):
     with connection() as conn:
-        return [summary(c) for c in db.list_companies(conn, verdict, domain)]
+        return [summary(c) for c in db.list_companies(conn, verdict, domain, saved_only=True)]
 
 
 @app.get("/api/companies/{company_id}")
@@ -216,7 +231,8 @@ def read_company(company_id: UUID):
 def home(request: Request, verdict: str | None = None):
     with connection() as conn:
         db.expire_stale_runs(conn)
-        companies, run, stats = db.list_companies(conn), db.latest_run(conn), db.stats(conn)
+        companies = db.list_companies(conn, saved_only=True)
+        run, stats = db.latest_run(conn), db.stats(conn)
     totals = {v: sum(c["verdict"] == v for c in companies) for v in VERDICTS}
     context = {
         "companies": [c for c in companies if not verdict or c["verdict"] == verdict],

@@ -337,9 +337,37 @@ def submit(conn, key="beta.com", name="Beta"):
     return db.submit_company(conn, key, name, f"https://{key}/")
 
 
+def submit_and_save(conn):
+    assert db.save_company(conn, submit(conn)[0]["id"])
+
+
+def test_searched_company_stays_out_of_the_list_and_sheet_until_saved(conn):
+    google = FakeGoogle(["Acme", "acme.com"])
+    company, outcome = submit(conn)
+    assert outcome == "queued"
+    pipeline(google).run()
+    found = db.get_company(conn, str(company["id"]))
+    assert (found["verdict"], found["saved"]) == ("STRONG", False)  # insights are ready
+    assert len(google.rows()) == 1 and [c["name"] for c in db.list_companies(conn, saved_only=True)] == [
+        "Acme"
+    ]
+    assert db.save_company(conn, company["id"]) and not db.save_company(conn, company["id"])
+    pipeline(google).run()
+    assert [r["Company"] for r in google.rows()] == ["Acme", "Beta"] and google.rows()[1][
+        "Verdict"
+    ] == "STRONG"
+    assert count(conn, "assessments") == 2  # saving does not research it again
+
+
+def test_searched_company_typed_into_the_sheet_counts_as_saved(conn):
+    submit(conn)
+    pipeline(FakeGoogle(["Beta", "beta.com"])).run()
+    assert [c["name"] for c in db.list_companies(conn, saved_only=True)] == ["Beta"]
+
+
 def test_company_from_the_website_is_researched_and_added_to_the_sheet_once(conn):
     google = FakeGoogle(["Acme", "acme.com"])
-    assert submit(conn)[1] == "queued"
+    submit_and_save(conn)
     pipeline(google).run()
     pipeline(google).run()
     assert [(r["Company"], r["Website"], r["Status"], r["Verdict"]) for r in google.rows()] == [
@@ -353,7 +381,7 @@ def test_company_from_the_website_is_researched_and_added_to_the_sheet_once(conn
 def test_company_from_the_website_survives_a_broken_sheet(conn):
     google = FakeGoogle(["Acme", "acme.com"])
     pipeline(google).run()
-    submit(conn)
+    submit_and_save(conn)
     google.fail_writes = True
     assert pipeline(google).run() == 1
     assert count(conn, "assessments") == 2 and len(google.rows()) == 1
@@ -365,7 +393,7 @@ def test_company_from_the_website_survives_a_broken_sheet(conn):
 def test_company_submitted_during_a_run_is_not_left_waiting(conn):
     def collect(name, url, key):
         if key == "acme.com":
-            submit(conn)
+            submit_and_save(conn)
         return make_signals()
 
     google = FakeGoogle(["Acme", "acme.com"])

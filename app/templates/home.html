@@ -23,6 +23,7 @@
     <ol><li>Waiting for a worker</li><li>Researching</li><li>Verdict ready</li></ol>
     <span id="track-note" class="soft" role="status"></span>
     <a id="track-open" class="button" hidden>Open the verdict</a>
+    <button id="track-save" type="button" class="primary" hidden>Save to list</button>
   </div>
 </div></section>
 <main class="wrap">
@@ -34,6 +35,7 @@
     </nav>
     <input class="search" type="search" placeholder="Search results" aria-label="Search results">
   </div>
+  <p id="saved-note" class="saved-note" role="status" hidden></p>
   {% if companies %}
   <table class="results">
     <thead><tr>
@@ -43,7 +45,7 @@
     </tr></thead>
     <tbody>
     {% for c in companies %}
-    <tr>
+    <tr id="c-{{ c.id }}">
       <td class="name" data-sort="{{ c.name|lower }}"><a href="/companies/{{ c.id }}">{{ c.name }}</a>
         {% if c.verdict %}<div class="small soft asset">{% if c.domain != 'None' %}{{ c.domain }}: {% endif %}{{ c.data_asset }}</div>{% endif %}
         {% if c.job_status == 'failed' %}<div class="small INSUFFICIENT">Latest research failed: {{ c.job_error }}</div>

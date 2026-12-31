@@ -104,7 +104,9 @@ def test_company_can_be_checked_from_the_website(client, conn, resolvable):
     google = FakeGoogle()
     pipeline(google).run(client.dispatched[0], "manual")
     done = client.get(f"/api/companies/{body['id']}").json()
-    assert (done["status"], done["verdict"], google.rows()[0]["Verdict"]) == ("done", "STRONG", "STRONG")
+    assert (done["status"], done["verdict"], done["saved"]) == ("done", "STRONG", False)
+    assert google.rows() == [] and client.get("/api/companies").json() == []
+    assert "data-save=" in client.get(f"/companies/{body['id']}").text
     again = add(client, website="https://www.acme.com/about").json()
     assert (again["outcome"], again["id"], len(client.dispatched)) == ("existing", body["id"], 1)
 
@@ -127,9 +129,8 @@ def test_submission_is_kept_when_github_does_not_start(client, conn, resolvable,
     monkeypatch.setattr(web, "dispatch_workflow", fail)
     response = add(client)
     assert response.status_code == 202 and response.json()["worker_started"] is False
-    google = FakeGoogle()
-    pipeline(google).run()  # the next scheduled run
-    assert google.rows()[0]["Status"] == "DONE"
+    pipeline(FakeGoogle()).run()  # the next scheduled run
+    assert client.get(f"/api/companies/{response.json()['id']}").json()["status"] == "done"
 
 
 def test_repeated_submissions_cannot_start_endless_runs(client, conn, resolvable):
@@ -167,3 +168,30 @@ def test_pages_show_the_quote_behind_the_verdict_and_the_help(client):
     page = client.get(f"/companies/{company['id']}").text
     assert "<mark>The Company owns all recordings it collects</mark>" in page
     assert client.get("/static/app.css").status_code == client.get("/static/app.js").status_code == 200
+
+
+def test_saving_adds_the_company_to_the_list_and_sheet_once(client, conn, resolvable):
+    company = add(client).json()["id"]
+    google = FakeGoogle()
+    pipeline(google).run(client.dispatched[0], "manual")
+    for _ in range(3):
+        assert client.post(f"/api/companies/{company}/save").json()["saved"] is True
+    assert len(client.dispatched) == 2  # one worker for the search, one for the Sheet
+    assert [c["id"] for c in client.get("/api/companies").json()] == [company]
+    assert f'id="c-{company}"' in client.get("/").text
+    assert "data-save=" not in client.get(f"/companies/{company}").text
+    pipeline(google).run(client.dispatched[1], "manual")
+    assert [r["Verdict"] for r in google.rows()] == ["STRONG"]
+    assert client.post("/api/companies/00000000-0000-0000-0000-000000000000/save").status_code == 404
+
+
+def test_saving_works_when_github_does_not_start(client, conn, resolvable, monkeypatch):
+    company = add(client).json()["id"]
+    conn.execute("UPDATE runs SET status = 'failed', finished_at = now()")
+
+    def fail(run_id):
+        raise RuntimeError("GitHub returned HTTP 500")
+
+    monkeypatch.setattr(web, "dispatch_workflow", fail)
+    assert client.post(f"/api/companies/{company}/save").status_code == 202
+    assert len(client.get("/api/companies").json()) == 1

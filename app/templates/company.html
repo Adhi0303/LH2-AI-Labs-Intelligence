@@ -6,7 +6,8 @@
 {% macro cite(e) %}<figcaption>{{ link(e.url, origin(e)) }}{% if e.published_at %}, {{ e.published_at }}{% endif %}. {{ 'Stated by the source' if e.type == 'FACT' else 'Our inference' }}: {{ e.statement }}</figcaption>{% endmacro %}
 {% block body %}
 <div class="wrap">
-  <p class="back"><a href="/"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7 4 3 8l4 4"/></svg>All companies</a></p>
+  <div class="back"><a href="/"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3M7 4 3 8l4 4"/></svg>All companies</a>
+    {% if not c.saved %}<span class="save"><span class="soft" role="status">Not in the list yet</span> <button type="button" class="primary" data-save="{{ c.id }}">Save to list</button></span>{% endif %}</div>
   <header class="lead">
     <div>
       <h1>{{ c.name }}</h1>

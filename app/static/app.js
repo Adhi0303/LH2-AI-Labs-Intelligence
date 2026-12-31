@@ -42,12 +42,12 @@ $$('.results th button').forEach(button => button.addEventListener('click', () =
   $('.results tbody').append(...rows);
 }));
 
-const SLOW = 'GitHub is taking longer than usual to start a worker. You can leave this page: the company is saved, and its verdict will appear here and in the Sheet.';
+const SLOW = 'GitHub is taking longer than usual to start a worker. You can leave this page and enter the same company again later to see its verdict.';
 
 // Check a company
 const form = $('#check');
 if (form) {
-  const error = $('#check-error'), track = $('#track'), note = $('#track-note'), open = $('#track-open');
+  const error = $('#check-error'), track = $('#track'), note = $('#track-note'), open = $('#track-open'), save = $('#track-save');
   const steps = $$('li', track);
   const show = current => {
     track.hidden = false;
@@ -56,16 +56,17 @@ if (form) {
       if (i === current) step.setAttribute('aria-current', 'step'); else step.removeAttribute('aria-current');
     });
   };
-  const watch = async (id, started = true) => {
+  const watch = async (id, started = true, existing = false) => {
     const began = Date.now();
     for (;;) {
       try {
         const company = await api('/api/companies/' + id);
-        if (company.status === 'done' && company.verdict) {
+        if (company.verdict && (existing || company.status === 'done')) {
           show(3);
-          note.textContent = `${company.company}: ${company.verdict.toLowerCase()}, ${company.score} out of 12.`;
+          note.textContent = `${company.company}${existing && company.saved ? ' is already in the list' : ''}: ${company.verdict.toLowerCase()}, ${company.score} out of 12.`;
           open.href = '/companies/' + id; open.hidden = false;
-          history.replaceState(null, '', '/');
+          save.hidden = company.saved; save.dataset.save = id;
+          if (company.saved) history.replaceState(null, '', '/');
           return;
         }
         if (company.status === 'failed') {
@@ -76,7 +77,7 @@ if (form) {
         show(company.status === 'running' ? 1 : 0);
         note.textContent = company.status === 'running' ? `Reading public sources about ${company.company}. This usually takes about a minute.`
           : company.status === 'retry' ? 'The AI services are busy. The next run will try again.'
-          : !started ? 'GitHub did not start a worker. The company is saved, and the next scheduled run will research it.'
+          : !started ? 'GitHub did not start a worker. Your request is kept, and the next scheduled run will research it.'
           : Date.now() - began > 180000 ? SLOW : 'Starting a worker. This usually takes a minute or two.';
       } catch (problem) {
         if (problem.answered) { track.hidden = true; return; }
@@ -88,18 +89,12 @@ if (form) {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const button = $('button', form), data = Object.fromEntries(new FormData(form));
-    error.hidden = open.hidden = true; button.disabled = true;
+    error.hidden = open.hidden = save.hidden = true; button.disabled = true;
     try {
       const result = await api('/api/companies', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
-      if (result.outcome === 'existing') {
-        show(3);
-        note.textContent = `${result.company} has already been researched.`;
-        open.href = '/companies/' + result.id; open.hidden = false;
-      } else {
-        form.reset();
-        history.replaceState(null, '', '/?watch=' + result.id); // so a refresh keeps following it
-        watch(result.id, result.worker_started);
-      }
+      form.reset();
+      history.replaceState(null, '', '/?watch=' + result.id); // so a refresh keeps following it
+      watch(result.id, result.worker_started, result.outcome === 'existing');
     } catch (problem) {
       track.hidden = true; error.hidden = false;
       error.textContent = problem.answered ? problem.message : 'The server could not be reached. Try again.';
@@ -108,6 +103,31 @@ if (form) {
   });
   const watched = new URLSearchParams(location.search).get('watch');
   if (/^[0-9a-f-]{36}$/.test(watched || '')) watch(watched);
+}
+
+// Save a searched company to the list
+document.addEventListener('click', async e => {
+  const button = e.target.closest('[data-save]');
+  if (!button) return;
+  const id = button.dataset.save, message = $('#track-note') || button.previousElementSibling;
+  button.disabled = true;
+  try {
+    await api(`/api/companies/${id}/save`, {method: 'POST'});
+    if ($('#track')) return location.assign('/?saved=' + id);
+    message.textContent = 'Saved to the list. The next run adds it to the Sheet.';
+    button.remove();
+  } catch (problem) {
+    button.disabled = false;
+    message.textContent = problem.answered ? problem.message : 'The server could not be reached. Try again.';
+  }
+});
+const added = document.getElementById('c-' + new URLSearchParams(location.search).get('saved'));
+if (added) {
+  $('#saved-note').textContent = `${$('.name a', added).textContent} is saved to the list. The next run adds it to the Sheet.`;
+  $('#saved-note').hidden = false;
+  added.classList.add('added');
+  added.scrollIntoView({block: 'center'});
+  history.replaceState(null, '', '/');
 }
 
 // Run now: research every new or changed row in the Sheet
@@ -124,7 +144,7 @@ if (run) {
         else if (now.status === 'running') {
           const finished = now.jobs.filter(j => ['done', 'failed', 'retry'].includes(j.status)).length;
           status.textContent = now.jobs.length ? `Researching: ${finished} of ${now.jobs.length} finished.` : 'Reading the Sheet.';
-        } else if (!$('#track') || $('#track').hidden) return location.reload();
+        } else if ($('#track').hidden && $('#saved-note').hidden) return location.reload(); // never wipe a message someone is reading
         else { run.disabled = false; status.textContent = 'Run finished. Refresh to see all results.'; return; }
       } catch { status.textContent = 'Connection lost. Checking again.'; }
       await wait(4000);

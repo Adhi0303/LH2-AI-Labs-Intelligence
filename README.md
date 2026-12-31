@@ -7,7 +7,7 @@ Add a company to a Google Sheet, or type it into the web app. The agent research
 
 ## How to use it
 
-1. **From the web app:** enter a company's name and website and press "Research company". The page follows the progress and links to the verdict. The company is also added to the Sheet.
+1. **From the web app:** enter a company's name and website and press "Research company". The page follows the progress and links to the verdict. Press "Save to list" to keep the company: it joins the list and is added to the Sheet. Searches you do not save stay out of both.
 2. **From the Sheet:** fill in `Company` and `Website` on an empty row, then press "Run now" in the web app or wait for the schedule.
 
 "How to use this" in the web app explains the verdicts, scores and confidence.
@@ -99,7 +99,7 @@ Only public pages are read. Logins, CAPTCHAs and bot walls are recorded as "bloc
 | The LLM is rate limited | Next model, then the next run. This does not use up an attempt |
 | The worker is killed | Its job lease expires and a later run picks the job up |
 | A slow worker comes back after its job was taken over | Its result is refused, because every claim has its own ID |
-| GitHub does not start a worker | The company is saved, the page says so, and the next scheduled run researches it |
+| GitHub does not start a worker | The request is kept, the page says so, and the next scheduled run researches it |
 | Writing to the Sheet fails | The verdict is safe in the database, the Sheet error is recorded separately, and the next run repairs the Sheet |
 | A row is duplicated | It is marked DUPLICATE and researched once. Companies are matched by domain |
 | Rows are sorted or edited | Every run compares the Sheet with the database and fixes differences |
@@ -113,10 +113,11 @@ Anyone can edit the Sheet or use the form, so their contents are treated as untr
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/companies` | Add a company: `{"company": "...", "website": "..."}` |
+| `POST /api/companies` | Research a company: `{"company": "...", "website": "..."}` |
+| `POST /api/companies/{id}/save` | Add a researched company to the list and the Sheet |
 | `POST /api/runs` | Start a run, or return the one already active |
 | `GET /api/runs/{id}` | Run progress and job status |
-| `GET /api/companies?verdict=STRONG` | Results, with optional `verdict` and `domain` filters |
+| `GET /api/companies?verdict=STRONG` | Saved companies, with optional `verdict` and `domain` filters |
 | `GET /api/companies/{id}` | Full assessment, evidence and sources |
 | `GET /api/stats` | Totals, timings, models used, sources read, Sheet status |
 | `GET /healthz` | App and database health |

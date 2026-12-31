@@ -71,6 +71,7 @@ CREATE INDEX IF NOT EXISTS assessments_company ON assessments (company_id, creat
 -- Added after the first release. IF NOT EXISTS makes this file safe to run on every start.
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS submitted_at timestamptz;              -- typed into the website
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS sheet_pending boolean NOT NULL DEFAULT false;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS saved boolean NOT NULL DEFAULT true;     -- false until someone keeps it
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS claim_id uuid;                              -- changes on every claim
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS started_at timestamptz;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS sheet_error text;

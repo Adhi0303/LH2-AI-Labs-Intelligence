@@ -114,7 +114,10 @@ def upsert_company(conn, key: str, name: str, website: str) -> None:
 
 
 def submit_company(conn, key: str, name: str, website: str) -> tuple[dict, str]:
-    """A company typed into the website. Returns (company, 'existing' | 'waiting' | 'queued' | 'limit')."""
+    """A company typed into the website. It joins the list and the Sheet only once saved.
+
+    Returns (company, 'existing' | 'waiting' | 'queued' | 'limit').
+    """
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(712027)")  # makes the daily limit exact
         company = conn.execute(_COMPANIES + "WHERE c.company_key = %s", [key]).fetchone()
@@ -129,9 +132,9 @@ def submit_company(conn, key: str, name: str, website: str) -> tuple[dict, str]:
         if used >= config.DAILY_SUBMISSION_LIMIT:
             return company or {}, "limit"
         conn.execute(
-            """INSERT INTO companies (company_key, name, website, submitted_at, sheet_pending)
-               VALUES (%s, %s, %s, now(), true)
-               ON CONFLICT (company_key) DO UPDATE SET submitted_at = now(), sheet_pending = true""",
+            """INSERT INTO companies (company_key, name, website, submitted_at, saved)
+               VALUES (%s, %s, %s, now(), false)
+               ON CONFLICT (company_key) DO UPDATE SET submitted_at = now()""",
             [key, name, website],
         )
         conn.execute(
@@ -142,6 +145,16 @@ def submit_company(conn, key: str, name: str, website: str) -> tuple[dict, str]:
         return conn.execute(_COMPANIES + "WHERE c.company_key = %s", [key]).fetchone(), "queued"
 
 
+def save_company(conn, company_id: str) -> bool:
+    """Keep a searched company: show it in the list and add it to the Sheet. False if already saved."""
+    return bool(
+        conn.execute(
+            "UPDATE companies SET saved = true, sheet_pending = true WHERE id = %s AND NOT saved",
+            [company_id],
+        ).rowcount
+    )
+
+
 def companies_missing_from_sheet(conn) -> list[dict]:
     return conn.execute(
         "SELECT company_key, name, website FROM companies WHERE sheet_pending ORDER BY submitted_at"
@@ -150,7 +163,9 @@ def companies_missing_from_sheet(conn) -> list[dict]:
 
 def mark_in_sheet(conn, keys: list[str]) -> None:
     conn.execute(
-        "UPDATE companies SET sheet_pending = false WHERE sheet_pending AND company_key = ANY(%s)", [keys]
+        """UPDATE companies SET sheet_pending = false, saved = true
+           WHERE (sheet_pending OR NOT saved) AND company_key = ANY(%s)""",
+        [keys],
     )
 
 
@@ -294,7 +309,7 @@ def llm_assessments_today(conn) -> int:
 # --- reading ------------------------------------------------------------------------------------
 
 _COMPANIES = """
-    SELECT c.id, c.company_key, c.name, c.website, j.status AS job_status, j.error AS job_error,
+    SELECT c.id, c.company_key, c.name, c.website, c.saved, j.status AS job_status, j.error AS job_error,
            a.verdict, a.score, a.confidence, a.domain, a.data_asset, a.ownership, a.details, a.model,
            a.job_id AS assessed_job_id, a.created_at AS assessed_at
     FROM companies c
@@ -304,13 +319,16 @@ _COMPANIES = """
 """
 
 
-def list_companies(conn, verdict: str | None = None, domain: str | None = None) -> list[dict]:
+def list_companies(
+    conn, verdict: str | None = None, domain: str | None = None, saved_only=False
+) -> list[dict]:
     return conn.execute(
         _COMPANIES
         + """WHERE (%(v)s::text IS NULL OR a.verdict = %(v)s) AND (%(d)s::text IS NULL OR a.domain = %(d)s)
+               AND (c.saved OR NOT %(s)s)
              ORDER BY (a.verdict = 'STRONG') DESC NULLS LAST, (a.verdict = 'INSUFFICIENT EVIDENCE'),
                       a.score DESC NULLS LAST, a.confidence DESC NULLS LAST, c.name""",
-        {"v": verdict, "d": domain},
+        {"v": verdict, "d": domain, "s": saved_only},
     ).fetchall()
 
 
@@ -339,7 +357,7 @@ def get_run(conn, run_id: str) -> dict | None:
 def stats(conn) -> dict:
     """Numbers for the status panel. Contains no settings, keys or addresses."""
     totals = conn.execute(
-        """SELECT (SELECT count(*) FROM companies) AS companies,
+        """SELECT (SELECT count(*) FROM companies WHERE saved) AS companies,
                   count(*) FILTER (WHERE status = 'done') AS jobs_done,
                   count(*) FILTER (WHERE status = 'failed') AS jobs_failed,
                   count(*) FILTER (WHERE status = 'retry') AS jobs_deferred,

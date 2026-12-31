@@ -84,6 +84,8 @@ tbody tr:hover { background: var(--wash); }
 .figure b { font-size: 17px; }
 .bar { display: block; width: 96px; height: 4px; margin-top: 8px; border-radius: 2px; background: #e3e8f0; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 2px; background: var(--ink); }
+.saved-note { margin-bottom: 12px; font-weight: 600; color: var(--strong); }
+tr.added { background: var(--wash); }
 .empty { padding: 36px 0; }
 
 /* System status */
@@ -94,7 +96,8 @@ summary { cursor: pointer; font-weight: 600; }
 footer { border-top: 1px solid var(--line); margin-top: 32px; padding: 20px 0 44px; color: var(--soft); font-size: 14px; }
 
 /* Company page */
-.back { padding-top: 24px; }
+.back { padding-top: 24px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; }
+.save { display: inline-flex; align-items: center; gap: 14px; }
 .back a { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 600; text-decoration: none; }
 .back svg { width: 32px; height: 32px; padding: 7px; border: 1px solid var(--line); border-radius: 6px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .back a:hover svg { border-color: var(--ink); }
