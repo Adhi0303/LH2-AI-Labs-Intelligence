@@ -109,7 +109,7 @@ Anyone can edit the Sheet or use the form, so their contents are treated as untr
 
 ## Running it
 
-**Schedule:** [`pipeline.yml`](.github/workflows/pipeline.yml) runs every 15 minutes, although GitHub can start scheduled jobs late. **On demand:** press "Run now" or call the API.
+**Schedule:** [`pipeline.yml`](.github/workflows/pipeline.yml) is set to run every 15 minutes, but GitHub does not guarantee the timing, and automatic runs can be an hour or more apart. **On demand:** press "Run now" or call the API.
 
 | Endpoint | Purpose |
 |---|---|
